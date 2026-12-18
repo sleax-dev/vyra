@@ -26,31 +26,6 @@
     </ol>
 
     <div class="rail-foot">
-      <div class="rail-row">
-        <span class="rail-lab" data-i18n="rail.appearance">Theme</span>
-        <div class="pill-toggle" role="radiogroup" data-i18n-aria="rail.appearance">
-          <button type="button" data-theme-btn="dark" role="radio" aria-checked="true" data-i18n="theme.dark">Dark</button>
-          <button type="button" data-theme-btn="light" role="radio" aria-checked="false" data-i18n="theme.light">Light</button>
-        </div>
-      </div>
-      <div class="rail-row">
-        <span class="rail-lab" data-i18n="rail.lang">Language</span>
-        <div class="pill-toggle" role="radiogroup" data-i18n-aria="rail.lang">
-          <button type="button" data-lang-btn="en" role="radio" aria-checked="true">EN</button>
-          <button type="button" data-lang-btn="tr" role="radio" aria-checked="false">TR</button>
-        </div>
-      </div>
-      <div class="rail-row">
-        <span class="rail-lab" data-i18n="rail.theme">Accent</span>
-        <div class="swatches" role="radiogroup" data-i18n-aria="rail.theme">
-          <button type="button" class="swatch" data-accent="mono" role="radio" aria-checked="true" title="Graphite" style="--c:#F4F4F6"></button>
-          <button type="button" class="swatch" data-accent="cobalt" role="radio" aria-checked="false" title="Cobalt" style="--c:#2563EB"></button>
-          <button type="button" class="swatch" data-accent="violet" role="radio" aria-checked="false" title="Violet" style="--c:#7C3AED"></button>
-          <button type="button" class="swatch" data-accent="teal" role="radio" aria-checked="false" title="Teal" style="--c:#2DD4BF"></button>
-          <button type="button" class="swatch" data-accent="rose" role="radio" aria-checked="false" title="Rose" style="--c:#E11D48"></button>
-          <button type="button" class="swatch" data-accent="amber" role="radio" aria-checked="false" title="Amber" style="--c:#F59E0B"></button>
-        </div>
-      </div>
       <p class="rail-note" data-i18n="rail.note">Local voice. Open source.</p>
     </div>
   </aside>
@@ -85,6 +60,23 @@
             <div><b data-i18n="welcome.cap3.t">Live cursor and instant handoff</b><span data-i18n="welcome.cap3.d">See every move and click as it happens. Touch your mouse to take back control.</span></div>
           </li>
         </ul>
+
+        <div class="welcome-prefs">
+          <div class="pref-item">
+            <span class="rail-lab" data-i18n="rail.lang">Language</span>
+            <div class="pill-toggle" role="radiogroup" data-i18n-aria="rail.lang">
+              <button type="button" data-lang-btn="en" role="radio" aria-checked="true">English</button>
+              <button type="button" data-lang-btn="tr" role="radio" aria-checked="false">Türkçe</button>
+            </div>
+          </div>
+          <div class="pref-item">
+            <span class="rail-lab" data-i18n="rail.appearance">Theme</span>
+            <div class="pill-toggle" role="radiogroup" data-i18n-aria="rail.appearance">
+              <button type="button" data-theme-btn="dark" role="radio" aria-checked="true" data-i18n="theme.dark">Dark</button>
+              <button type="button" data-theme-btn="light" role="radio" aria-checked="false" data-i18n="theme.light">Light</button>
+            </div>
+          </div>
+        </div>
 
         <div class="welcome-actions">
           <button type="button" class="primary" data-next data-i18n="welcome.start">Start setup</button>

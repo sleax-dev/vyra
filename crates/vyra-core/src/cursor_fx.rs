@@ -50,14 +50,14 @@ pub fn write_cursor_pos(x: i32, y: i32) {
     let _ = std::fs::write(&p, format!("{x},{y},{}", now_ms()));
 }
 
-/// Son kaydedilen gerçek imleç konumunu döndürür (60 saniyeden tazeyse).
+/// Son kaydedilen gerçek imleç konumunu döndürür (1 saatten tazeyse; KWin her hareketi günceller).
 pub fn read_cursor_pos() -> Option<(i32, i32)> {
     let s = std::fs::read_to_string(cursor_pos_path()).ok()?;
     let mut parts = s.trim().split(',');
     let x: i32 = parts.next()?.parse().ok()?;
     let y: i32 = parts.next()?.parse().ok()?;
     let ts: u64 = parts.next()?.parse().ok()?;
-    if now_ms().saturating_sub(ts) <= 60_000 {
+    if now_ms().saturating_sub(ts) <= 3_600_000 {
         Some((x, y))
     } else {
         None

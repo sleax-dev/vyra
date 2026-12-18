@@ -57,6 +57,47 @@ fn interesting(role: Role) -> bool {
     )
 }
 
+fn is_nav_role(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::ToggleButton
+            | Role::Link
+            | Role::PageTab
+            | Role::TreeItem
+            | Role::MenuItem
+            | Role::CheckMenuItem
+            | Role::RadioMenuItem
+            | Role::Entry
+            | Role::ComboBox
+    )
+}
+
+/// Çok kelimeli veya iki dilli aramaları (`"Arkadaşlar Friends"`, `"Tümü|All"`) esnekçe eşleştirir.
+pub fn query_tokens(raw: &str) -> Vec<String> {
+    raw.split(|c: char| c.is_whitespace() || matches!(c, '|' | ',' | '/' | ';'))
+        .map(fold)
+        .filter(|t| t.chars().count() >= 3)
+        .collect()
+}
+
+pub fn query_matches(name: &str, text: Option<&str>, full: &str, tokens: &[String]) -> bool {
+    let fnm = fold(name);
+    if fnm.contains(full) {
+        return true;
+    }
+    let ftx = text.map(fold);
+    if ftx.as_deref().is_some_and(|t| t.contains(full)) {
+        return true;
+    }
+    if tokens.len() >= 2 {
+        return tokens
+            .iter()
+            .any(|tok| fnm.contains(tok) || ftx.as_deref().is_some_and(|t| t.contains(tok)));
+    }
+    false
+}
+
 fn is_popup_toplevel(role: Role) -> bool {
     matches!(role, Role::Menu | Role::PopupMenu | Role::Window | Role::ComboBox | Role::Dialog | Role::Alert)
 }
@@ -236,10 +277,9 @@ pub async fn snapshot(
     let apps = root.get_children().await.map_err(|e| e.to_string())?;
     let kwins = vyra_core::focus::read_windows();
     let want_raw = app.map(str::trim).filter(|s| !s.is_empty());
-    let query_fold = query
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(fold);
+    let query_raw = query.map(str::trim).filter(|s| !s.is_empty());
+    let query_fold = query_raw.map(fold);
+    let query_toks = query_raw.map(query_tokens).unwrap_or_default();
 
     // `app` verilmediyse: Wayland'da birçok uygulama (Electron/Chromium/Whatsie) AT-SPI'da State::Active
     // bildirmez; bu yüzden KWin'in bildirdiği gerçek etkin pencereye (ve vision_scope ayarına) yaslan.
@@ -275,6 +315,7 @@ pub async fn snapshot(
 
     let want = want_raw.or(inferred_app.as_deref());
     let (mut nodes, mut centers) = (Vec::new(), Centers::new());
+    let mut fallback: (Vec<Node>, Centers) = (Vec::new(), Centers::new());
     let mut visited = 0usize;
     let visit_limit = if query_fold.is_some() { 3500 } else { max_nodes * 8 + 250 };
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
@@ -324,6 +365,7 @@ pub async fn snapshot(
                 win_rect: wrect,
                 kwin_client,
                 query: query_fold.as_deref(),
+                query_tokens: &query_toks,
                 visit_limit,
                 deadline,
             };
@@ -338,12 +380,19 @@ pub async fn snapshot(
                 &mut visited,
                 &mut nodes,
                 &mut centers,
+                &mut fallback,
             )
             .await;
             if nodes.len() >= max_nodes || visited >= visit_limit || std::time::Instant::now() >= deadline {
+                if query_fold.is_some() && nodes.is_empty() && !fallback.0.is_empty() {
+                    return Ok(fallback);
+                }
                 return Ok((nodes, centers));
             }
         }
+    }
+    if query_fold.is_some() && nodes.is_empty() && !fallback.0.is_empty() {
+        return Ok(fallback);
     }
     Ok((nodes, centers))
 }
@@ -353,6 +402,7 @@ struct WalkCtx<'q> {
     win_rect: Option<(i32, i32, i32, i32)>,
     kwin_client: Option<(i32, i32, i32, i32)>,
     query: Option<&'q str>,
+    query_tokens: &'q [String],
     visit_limit: usize,
     deadline: std::time::Instant,
 }
@@ -439,6 +489,7 @@ fn walk<'a>(
     visited: &'a mut usize,
     out: &'a mut Vec<Node>,
     centers: &'a mut Centers,
+    fallback: &'a mut (Vec<Node>, Centers),
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'a>> {
     Box::pin(async move {
         if out.len() >= max
@@ -486,12 +537,15 @@ fn walk<'a>(
                 };
                 let matches_query = match ctx.query {
                     None => true,
-                    Some(q) => {
-                        fold(&name).contains(q)
-                            || text.as_deref().is_some_and(|t| fold(t).contains(q))
-                    }
+                    Some(q) => query_matches(&name, text.as_deref(), q, ctx.query_tokens),
                 };
-                if matches_query {
+                let want_fallback = !matches_query
+                    && ctx.query.is_some()
+                    && out.is_empty()
+                    && fallback.0.len() < 36
+                    && !name.is_empty()
+                    && (is_nav_role(role) || clickable_container);
+                if matches_query || want_fallback {
                     let (rect_raw, ifaces) =
                         tokio::join!(get_extents(conn, &bus, &path), p.get_interfaces());
                     // 1×1 / 2×2 ekran okuyucu gizli etiketlerini (sr-only) ve kaydırma dışı INT_MIN öğeleri ele.
@@ -501,11 +555,16 @@ fn walk<'a>(
                     if !sr_only {
                         let rect = rect_raw.map(|r| adjust_rect(r, ctx.win_rect, ctx.kwin_client));
                         if in_viewport(rect, ctx.kwin_client) {
-                            let id = out.len() as u32 + 1;
+                            let (dst_nodes, dst_centers) = if matches_query {
+                                (&mut *out, &mut *centers)
+                            } else {
+                                (&mut fallback.0, &mut fallback.1)
+                            };
+                            let id = dst_nodes.len() as u32 + 1;
                             let action = ifaces
                                 .map(|i| i.contains(Interface::Action))
                                 .unwrap_or(false);
-                            centers.insert(
+                            dst_centers.insert(
                                 id,
                                 Ref {
                                     bus: bus.clone(),
@@ -516,7 +575,7 @@ fn walk<'a>(
                                     center: rect.map(|(x, y, w, h)| (x + w / 2, y + h / 2)),
                                 },
                             );
-                            out.push(Node {
+                            dst_nodes.push(Node {
                                 id,
                                 role: classify_role(
                                     role,
@@ -553,6 +612,7 @@ fn walk<'a>(
                     visited,
                     out,
                     centers,
+                    fallback,
                 )
                 .await;
             }
@@ -620,6 +680,16 @@ pub async fn do_action(bus: &str, path: &str) -> BodyResult<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn iki_dilli_cok_kelimeli_sorgu_eslesir() {
+        let toks = query_tokens("Arkadaşlar Friends");
+        assert!(query_matches("Arkadaşlar", None, &fold("Arkadaşlar Friends"), &toks));
+        assert!(query_matches("Friends", None, &fold("Arkadaşlar Friends"), &toks));
+        assert!(!query_matches("Ayarlar", None, &fold("Arkadaşlar Friends"), &toks));
+        let toks2 = query_tokens("Direkt Mesajlar");
+        assert!(query_matches("Direkt Mesajlar", None, &fold("Direkt Mesajlar"), &toks2));
+    }
 
     #[test]
     fn esnek_uygulama_eslestirme() {

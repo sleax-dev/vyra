@@ -735,14 +735,18 @@ impl Body for LinuxBody {
                     if fx {
                         if let Some((cx, cy)) = r.center {
                             self.move_to(cx, cy)?;
-                            vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Click {
-                                x: cx,
-                                y: cy,
-                                btn: btn_name.into(),
-                            });
                         }
                     }
                     if zbus::block_on(crate::a11y::do_action(&r.bus, &r.path)).unwrap_or(false) {
+                        if fx {
+                            if let Some((cx, cy)) = r.center {
+                                vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Click {
+                                    x: cx,
+                                    y: cy,
+                                    btn: btn_name.into(),
+                                });
+                            }
+                        }
                         return Ok(());
                     }
                 }

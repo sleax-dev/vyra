@@ -712,13 +712,15 @@ pub fn push_event(mon: Rect, gx: i32, gy: i32, kind: u8, btn: Option<String>) {
 
     if let Some((px, py, pw, ph)) = need_kwin_place {
         std::thread::spawn(move || {
-            for delay in [20u64, 55, 110] {
-                std::thread::sleep(Duration::from_millis(delay));
+            for delay in [0u64, 30, 90] {
+                if delay > 0 {
+                    std::thread::sleep(Duration::from_millis(delay));
+                }
                 let matched = ACTUAL_ORIGIN
                     .lock()
                     .unwrap()
                     .is_some_and(|(m, (ox, oy))| m == mon && (ox - px).abs() <= 4 && (oy - py).abs() <= 48);
-                if delay > 20 && matched {
+                if delay > 0 && matched {
                     break;
                 }
                 crate::kwin::position_overlay(px, py, pw, ph);

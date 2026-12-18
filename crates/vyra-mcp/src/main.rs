@@ -250,15 +250,15 @@ fn is_blocked_key(combo: &str) -> bool {
 fn app_shortcut_hint(text: &str) -> &'static str {
     let l = text.to_lowercase();
     if l.contains("discord") || l.contains("slack") || l.contains("teams") || l.contains("element") {
-        " | hint: Ctrl+K (quick jump), Ctrl+F (search)"
+        " | hint: use snapshot(app) + click(id) for tabs/sections/profiles; Ctrl+K only for jumping to a named DM/channel"
     } else if l.contains("spotify") || l.contains("vlc") || l.contains("mpv") || l.contains("rhythmbox") {
-        " | hint: use media tool; Ctrl+L (search), Space (play/pause)"
+        " | hint: use media tool for playback/volume; snapshot/screenshot for playlists/tabs"
     } else if l.contains("zen") || l.contains("firefox") || l.contains("chrome") || l.contains("brave") || l.contains("edge") || l.contains("vivaldi") {
         " | hint: Ctrl+Tab (tab), Ctrl+L (URL), Ctrl+Shift+T (reopen), Ctrl+F (find); web video: k/Space, m, f"
     } else if l.contains("whatsapp") || l.contains("whatsie") || l.contains("telegram") {
-        " | hint: snapshot(query) + click(id) or Ctrl+F"
+        " | hint: use snapshot(app, query) + click(id); Ctrl+F only for search"
     } else if l.contains("code") || l.contains("cursor") || l.contains("obsidian") || l.contains("zed") || l.contains("kate") {
-        " | hint: Ctrl+P (open), Ctrl+Shift+P (commands), Ctrl+S (save)"
+        " | hint: Ctrl+P (open file), Ctrl+Shift+P (commands), Ctrl+S (save)"
     } else if l.contains("dolphin") || l.contains("nautilus") || l.contains("thunar") || l.contains("nemo") {
         " | hint: Ctrl+L (path), Ctrl+F (find), Alt+Left (back)"
     } else {
@@ -792,6 +792,7 @@ impl Vyra {
         let max = a.max_nodes.unwrap_or(150) as usize;
         let app_q = a.app.clone();
         let query = a.query.clone();
+        let query_check = query.clone();
         Ok(
             match self
                 .run(move |b| b.snapshot(app_q.as_deref(), query.as_deref(), max))
@@ -812,13 +813,29 @@ impl Vyra {
                         ))
                     }
                 }
-                Ok(nodes) => text(
-                    nodes
+                Ok(nodes) => {
+                    let body_txt = nodes
                         .iter()
                         .map(|n| n.to_string())
                         .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
+                        .join("\n");
+                    #[cfg(target_os = "linux")]
+                    if let Some(q) = query_check.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        let qf = vyra_core::launch::fold(q);
+                        let qtoks = vyra_body::a11y::query_tokens(q);
+                        let any_hit = nodes
+                            .iter()
+                            .any(|n| vyra_body::a11y::query_matches(&n.name, n.text.as_deref(), &qf, &qtoks));
+                        if !any_hit {
+                            return Ok(text(format!(
+                                "(doğrudan \"{q}\" eşleşmesi yok — bu penceredeki görünür kontroller; önce bunlarla gez):\n{body_txt}"
+                            )));
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    let _ = query_check;
+                    text(body_txt)
+                }
                 Err(e) => fail(e),
             },
         )

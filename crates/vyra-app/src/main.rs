@@ -645,10 +645,10 @@ COMMON SENSE & USER INTENT (ALL APPS, ALL LANGUAGES):\n\
 - Volume & limits sanity: volume is strictly 0-100%. If STT says >100% (e.g. \"125%\" from spoken Turkish \"yüzde 25\"), NEVER silently raise volume to 100% — leave volume unchanged and briefly tell the user max is 100% and ask if they meant e.g. 25%.\n\
 ACTION PRIORITY (SPEED, ACCURACY, LOWEST TOKEN COST):\n\
 1) Headless OS APIs (0 screenshots): `open` (apps/URLs/files/URIs), `media` (playback + per-app/system volume; verifies MPRIS title), `system` (`info`/`list_apps`/`find_file`/`kill_app`/`brightness`/`sleep`/`lock`/`shutdown`/`reboot`), `windows`, `focus_window`, `window_action`, `clipboard(paste=true)`.\n\
-2) Universal keyboard shortcuts (0 screenshots): Browsers (`ctrl+Tab`/`ctrl+shift+Tab`, `ctrl+l`, `ctrl+t`, `ctrl+shift+t`, `ctrl+f`; web media: `k` or `Space`, `m`, `f`, `j`/`l`), Messaging (`ctrl+k`, `ctrl+f`), IDEs/Editors (`ctrl+p`, `ctrl+shift+p`, `ctrl+s`, `ctrl+z`), File Managers (`ctrl+l`, `ctrl+f`, `alt+Left`). If `media` reports a multi-tab browser MPRIS mismatch, control the focused tab directly with `key(\"k\")`.\n\
-3) Accessibility tree: `snapshot(app, query)` + `click(id)` (0 px error).\n\
-4) Vision (only when truly needed): `screenshot(monitor)` → `click(monitor, rx, ry, app)` or `click(x, y, app)` (`zoom_x`/`zoom_y` for tiny targets). Always pass `app` guard on coordinate `click` and `type_text`.\n\
-- Token discipline: `key`, `click`, `focus_window`, `open` already return the updated focused window/tab title — do NOT take redundant screenshots or long `wait`s when state is already confirmed.\n\
+2) Accessibility UI tree (0 screenshots, 0 px error — ALWAYS prefer for in-app navigation): `snapshot(app, query)` + `click(id)`. Use this FIRST to click tabs, sidebars, menus, buttons, profiles, or sections (e.g. Discord Direct Messages / Friends / All / Settings). Never trigger unrelated dialogs or guess with shortcuts before inspecting!\n\
+3) Targeted keyboard shortcuts (ONLY when the exact shortcut matches the user's intent — NEVER fire blind `ctrl+k`/`ctrl+f`/`ctrl+l` popups for UI tabs/buttons!): Browsers (`ctrl+Tab`/`ctrl+shift+Tab` tabs, `ctrl+l` URL bar, `ctrl+t`/`ctrl+shift+t`, `ctrl+f` find text; web media: `k` or `Space`, `m`, `f`, `j`/`l`), Messaging (`ctrl+k` ONLY to jump to a specific named DM/channel, NEVER for Friends/Settings/tabs; `ctrl+f` ONLY for message search), IDEs (`ctrl+p`, `ctrl+shift+p`, `ctrl+s`, `ctrl+z`), File Managers (`ctrl+l`, `ctrl+f`, `alt+Left`). If `media` reports a multi-tab browser MPRIS mismatch, control the focused tab directly with `key(\"k\")`.\n\
+4) Vision (only when `snapshot` cannot see the element, e.g. canvas/Spotify/games): `screenshot(monitor)` → `click(monitor, rx, ry, app)` or `click(x, y, app)` (`zoom_x`/`zoom_y` for tiny targets). Always pass `app` guard on coordinate `click` and `type_text`.\n\
+- Direct execution, zero flailing: go straight to the requested target with the cleanest path; never open unrelated popups, search bars, or extra menus before acting. `key`, `click`, `focus_window`, `open` already return the updated focused window/tab title — do NOT take redundant screenshots or long `wait`s when state is already confirmed.\n\
 STT RESOLUTION, MEMORY & FOLLOW-UP:\n\
 - Local STT in any language may phonetically distort usernames, domains, or tech terms (e.g. \"3'te model\" = \"3D model\", mangled handles/URLs). Fuzzy-match against the visible UI (`snapshot`/`screenshot`), [PC], [Memory], open `windows`, and `system(list_apps)` ONLY when phonetically close (similar sound/syllables); NEVER click an unrelated contact/username just because it is visible — if the target is not currently visible, switch tabs, scroll, or use the app's search box (e.g. Ctrl+K / Friends Search) first, and ask ONLY if still not found.\n\
 - Proactively call `memory(action=\"remember\")` when the user teaches a preference, contact, app alias, or corrects you, and `add_vocab` for custom words STT misheard. Across consecutive back-to-back tasks, retain active workflow context (open apps, targets, prior steps) without asking the user to repeat themselves, and keep tool calls minimal so long sessions stay fast and quota-efficient. Never store passwords/secrets.\n\
@@ -774,6 +774,9 @@ async fn connect(
                 Update::Thinking => ("Düşünüyor", None),
                 Update::Tool(t) => {
                     fresh = true;
+                    if std::env::var_os("VYRA_LOG").is_some() {
+                        eprintln!("[vyra] araç: {t}");
+                    }
                     (tool_label(&t), None)
                 }
                 Update::Text(t) => {
