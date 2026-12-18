@@ -1,0 +1,1312 @@
+//! Vyra MCP sunucusu (stdio).
+//! Araçlar: `listen`, `monitors`, `windows`, `focus_window`, `window_action`, `clipboard`, `snapshot`, `screenshot`,
+//! `click`, `hover`, `drag`, `type_text`, `key`, `scroll`, `open`, `media`, `system`, `memory`, `wait`, `code`, `projects`, `consult`.
+//! Söz girişi: yerel jetonlu kapı (`vyra_core::ipc`).
+mod code;
+use std::{sync::Arc, time::Duration};
+
+use rmcp::{
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
+    schemars, tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler, ServiceExt,
+};
+use serde::Deserialize;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use vyra_core::{
+    body::{Body, BodyResult, Button, Dir, Target},
+    ipc, Inbox,
+};
+
+const INSTRUCTIONS: &str = "Vyra OS tools. Prefer headless tools (open, media, system, memory, focus_window, key) before screenshot.";
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ListenArgs {
+    /// Max wait seconds (up to 600).
+    seconds: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct OpenArgs {
+    /// App name, URL, URI, or file/folder path.
+    target: String,
+    /// Optional specific app (e.g. "Zen Browser").
+    app: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MediaArgs {
+    /// pause|play|toggle|next|previous|volume_up|volume_down|volume_set|mute|unmute|status
+    action: String,
+    /// 0..100 for volume_set.
+    percent: Option<u32>,
+    /// Target app/media title or "system".
+    app: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ScreenshotArgs {
+    /// Monitor ("DP-2", "DP-1", "auto", "all").
+    monitor: Option<String>,
+    /// 1:1 zoom center X.
+    zoom_x: Option<i32>,
+    /// 1:1 zoom center Y.
+    zoom_y: Option<i32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SnapshotArgs {
+    /// App name (blank = focused).
+    app: Option<String>,
+    /// Text filter.
+    query: Option<String>,
+    /// Max nodes (default 150).
+    max_nodes: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct FocusWindowArgs {
+    /// App, window title, or id.
+    target: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct WindowActionArgs {
+    /// App, window title, or id.
+    target: String,
+    /// focus|close|minimize|maximize|move
+    action: String,
+    /// Target monitor for move.
+    monitor: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ClipboardArgs {
+    /// read|write
+    action: String,
+    /// Text for write.
+    text: Option<String>,
+    /// If true, paste immediately with Ctrl+V.
+    paste: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ClickArgs {
+    /// snapshot node id.
+    id: Option<u32>,
+    /// Global X.
+    x: Option<i32>,
+    /// Global Y.
+    y: Option<i32>,
+    /// Monitor name (with rx/ry 0..1000).
+    monitor: Option<String>,
+    /// Monitor normalized X (0..1000).
+    rx: Option<u32>,
+    /// Monitor normalized Y (0..1000).
+    ry: Option<u32>,
+    /// Expected app guard.
+    app: Option<String>,
+    /// left|right|double
+    button: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct HoverArgs {
+    id: Option<u32>,
+    x: Option<i32>,
+    y: Option<i32>,
+    monitor: Option<String>,
+    rx: Option<u32>,
+    ry: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct DragArgs {
+    from_x: i32,
+    from_y: i32,
+    to_x: i32,
+    to_y: i32,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct CodeArgs {
+    /// Registered project name.
+    project: String,
+    /// Coding task.
+    task: String,
+    /// light|medium|heavy
+    level: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ConsultArgs {
+    /// Question with context.
+    question: String,
+    /// medium|heavy
+    level: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct TypeArgs {
+    text: String,
+    /// Expected app guard.
+    app: Option<String>,
+    /// Clear field first (Ctrl+A + Backspace).
+    clear: Option<bool>,
+    /// Press Enter after typing.
+    enter: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct KeyArgs {
+    /// e.g. k, m, f, Enter, ctrl+Tab, ctrl+k, ctrl+l, ctrl+shift+t.
+    combo: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ScrollArgs {
+    /// up|down|left|right
+    direction: String,
+    /// Steps (default 3).
+    amount: Option<u32>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct WaitArgs {
+    /// Milliseconds (max 3000).
+    ms: u64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct SystemArgs {
+    /// info|list_apps|find_file|kill_app|brightness|sleep|lock|shutdown|reboot
+    action: String,
+    /// Search query or app name.
+    query: Option<String>,
+    /// Start dir for find_file.
+    dir: Option<String>,
+    /// Brightness 5..100.
+    percent: Option<u32>,
+    /// Required true for shutdown/reboot after user confirms.
+    confirmed: Option<bool>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct MemoryArgs {
+    /// list|remember|remember_procedure|add_vocab|forget
+    action: String,
+    /// alias|contact|preference|app|fact (or app name for procedure).
+    kind: Option<String>,
+    /// Key, task name, or search query.
+    key: Option<String>,
+    /// Value, steps, or comma-separated STT vocab terms.
+    value: Option<String>,
+}
+
+#[derive(Clone)]
+struct Vyra {
+    inbox: Arc<Inbox>,
+    gate: Arc<std::sync::OnceLock<(u16, String)>>,
+    body: Arc<dyn Body>,
+    /// Ajanın son baktığı/tıkladığı andaki odak penceresi: yazmadan önce hâlâ o mu diye bakılır.
+    seen: Arc<std::sync::Mutex<Option<String>>>,
+    /// Paralel gelen ekran araçlarını sıraya sokar (click + key + screenshot aynı anda yarışırsa odak bozulmasın).
+    action_lock: Arc<tokio::sync::Mutex<()>>,
+    tool_router: ToolRouter<Self>,
+}
+
+fn text(s: impl Into<String>) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(s)])
+}
+
+fn fail(s: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(s)])
+}
+
+/// Sistem oturumunu kilitleyen veya kapatan tehlikeli tuş birleşimlerini engeller (Clawd Cursor koruma listesi).
+fn is_blocked_key(combo: &str) -> bool {
+    let Some((mods, key)) = vyra_core::body::parse_combo(combo) else {
+        return false;
+    };
+    let has = |m: &str| mods.iter().any(|x| x == m);
+    let ctrl = has("ctrl") || has("control");
+    let alt = has("alt");
+    let sup = has("super") || has("meta") || has("win") || has("cmd");
+    if matches!(key.as_str(), "power" | "sleep" | "sysrq") {
+        return true;
+    }
+    if sup && key == "l" {
+        return true;
+    }
+    if ctrl && alt && matches!(key.as_str(), "delete" | "del" | "backspace") {
+        return true;
+    }
+    if ctrl && alt && key.starts_with('f') && key[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) {
+        return true;
+    }
+    false
+}
+
+/// Universal shortcut hints across desktop app categories (0-click accuracy).
+fn app_shortcut_hint(text: &str) -> &'static str {
+    let l = text.to_lowercase();
+    if l.contains("discord") || l.contains("slack") || l.contains("teams") || l.contains("element") {
+        " | hint: Ctrl+K (quick jump), Ctrl+F (search)"
+    } else if l.contains("spotify") || l.contains("vlc") || l.contains("mpv") || l.contains("rhythmbox") {
+        " | hint: use media tool; Ctrl+L (search), Space (play/pause)"
+    } else if l.contains("zen") || l.contains("firefox") || l.contains("chrome") || l.contains("brave") || l.contains("edge") || l.contains("vivaldi") {
+        " | hint: Ctrl+Tab (tab), Ctrl+L (URL), Ctrl+Shift+T (reopen), Ctrl+F (find); web video: k/Space, m, f"
+    } else if l.contains("whatsapp") || l.contains("whatsie") || l.contains("telegram") {
+        " | hint: snapshot(query) + click(id) or Ctrl+F"
+    } else if l.contains("code") || l.contains("cursor") || l.contains("obsidian") || l.contains("zed") || l.contains("kate") {
+        " | hint: Ctrl+P (open), Ctrl+Shift+P (commands), Ctrl+S (save)"
+    } else if l.contains("dolphin") || l.contains("nautilus") || l.contains("thunar") || l.contains("nemo") {
+        " | hint: Ctrl+L (path), Ctrl+F (find), Alt+Left (back)"
+    } else {
+        ""
+    }
+}
+
+/// Monitör + 0..1000 normalize veya ham küresel (x, y) koordinatı doğrulanmış küresel (x, y)'ye çözer.
+fn resolve_xy(
+    ms: &[vyra_core::body::Monitor],
+    monitor: Option<&str>,
+    rx: Option<u32>,
+    ry: Option<u32>,
+    x: Option<i32>,
+    y: Option<i32>,
+) -> Result<(i32, i32), String> {
+    if let (Some(mon), Some(nx), Some(ny)) = (monitor.filter(|s| !s.trim().is_empty()), rx, ry) {
+        if nx > 1000 || ny > 1000 {
+            return Err(format!("rx/ry 0..1000 aralığında olmalı (verilen: {nx},{ny})"));
+        }
+        let active = vyra_core::focus::read().map(|f| f.output);
+        #[cfg(target_os = "linux")]
+        let found = vyra_body::linux::resolve_monitor(ms, mon, active.as_deref());
+        #[cfg(not(target_os = "linux"))]
+        let found = ms.iter().find(|m| m.name.eq_ignore_ascii_case(mon)).or_else(|| ms.first());
+        let m = found.ok_or_else(|| format!("\"{mon}\" monitörü bulunamadı"))?;
+        let gx = m.x + ((m.width.saturating_sub(1)) as i64 * nx as i64 / 1000) as i32;
+        let gy = m.y + ((m.height.saturating_sub(1)) as i64 * ny as i64 / 1000) as i32;
+        return Ok((gx, gy));
+    }
+    let (Some(gx), Some(gy)) = (x, y) else {
+        return Err("id, (x, y) veya (monitor, rx, ry) ver".into());
+    };
+    if !ms.is_empty() {
+        let on_any = ms
+            .iter()
+            .any(|m| gx >= m.x && gx < m.x + m.width && gy >= m.y && gy < m.y + m.height);
+        if !on_any {
+            let ranges: Vec<String> = ms
+                .iter()
+                .map(|m| format!("{}: x={}..{}, y={}..{}", m.name, m.x, m.x + m.width, m.y, m.y + m.height))
+                .collect();
+            return Err(format!(
+                "REDDEDİLDİ: ({gx},{gy}) hiçbir ekranın içinde değil (ölü bölge). Geçerli aralıklar: {}",
+                ranges.join(" | ")
+            ));
+        }
+    }
+    Ok((gx, gy))
+}
+
+/// Tıklama öncesi güvenlik süzgeci:
+/// 1) Vyra'nın kendi paneline asla tıklamaz,
+/// 2) `expected_app` verildiyse hedef nokta gerçekten o uygulamanın penceresinde değilse tıklamayı REDDEDER!
+fn guard_click_point(
+    x: i32,
+    y: i32,
+    expected_app: Option<&str>,
+    wins: &[vyra_core::focus::WindowInfo],
+) -> Result<(), String> {
+    let contains = |w: &vyra_core::focus::WindowInfo| {
+        !w.minimized && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h
+    };
+    if let Some(pill) = wins
+        .iter()
+        .find(|w| w.class.to_lowercase().contains("vyra") && w.w < 600 && contains(w))
+    {
+        return Err(format!(
+            "REDDEDİLDİ: ({x},{y}) noktası Vyra'nın kendi panelinin üstünde ({},{},{}x{}); hedef uygulamaya tıkla.",
+            pill.x, pill.y, pill.w, pill.h
+        ));
+    }
+    let Some(want) = expected_app.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let fq = vyra_core::launch::fold(want);
+    let matches_want = |w: &vyra_core::focus::WindowInfo| {
+        let fc = vyra_core::launch::fold(&w.class);
+        let ft = vyra_core::launch::fold(&w.caption);
+        !fc.contains("vyra")
+            && (fc.contains(&fq)
+                || ft.contains(&fq)
+                || (!fc.is_empty() && fq.contains(&fc)))
+    };
+    let matching_wins: Vec<&vyra_core::focus::WindowInfo> =
+        wins.iter().filter(|w| matches_want(w)).collect();
+    if matching_wins.is_empty() {
+        return Ok(()); // Pencere listesi eksik/uygulama henüz listede değilse engelleme
+    }
+    if matching_wins.iter().any(|w| contains(w)) {
+        return Ok(());
+    }
+    let hit = wins
+        .iter()
+        .find(|w| !w.class.to_lowercase().contains("vyra") && contains(w))
+        .map(|w| format!("{} \"{}\" ({})", w.class, w.caption.chars().take(35).collect::<String>(), w.output))
+        .unwrap_or_else(|| "masaüstü".into());
+    let target_desc: Vec<String> = matching_wins
+        .iter()
+        .map(|w| {
+            format!(
+                "{} ({}: x={}..{}, y={}..{})",
+                w.class,
+                w.output,
+                w.x,
+                w.x + w.w,
+                w.y,
+                w.y + w.h
+            )
+        })
+        .collect();
+    Err(format!(
+        "REDDEDİLDİ (yanlış hedef koruması): ({x},{y}) noktası \"{want}\" değil, {hit} üstünde! \"{want}\" konumu: {}. Doğru monitör/koordinatı veya `monitor` + `rx`/`ry` (0..1000) kullan.",
+        target_desc.join(", ")
+    ))
+}
+
+fn focus_matches_app(expected_app: &str, focus: &vyra_core::focus::Focus) -> bool {
+    let fq = vyra_core::launch::fold(expected_app);
+    let fc = vyra_core::launch::fold(&focus.class);
+    let ft = vyra_core::launch::fold(&focus.caption);
+    fc.contains(&fq) || ft.contains(&fq) || (!fc.is_empty() && fq.contains(&fc))
+}
+
+/// Çapraz platform pano yazma: Linux (wl-copy / xclip), macOS (pbcopy), Windows (PowerShell Set-Clipboard).
+fn clipboard_write(txt: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    #[cfg(target_os = "macos")]
+    {
+        let mut child = Command::new("pbcopy")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("pbcopy çalıştırılamadı: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(txt.as_bytes()).map_err(|e| e.to_string())?;
+        }
+        let _ = child.wait();
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let esc = txt.replace('\'', "''");
+        let st = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &format!("Set-Clipboard -Value '{esc}'")])
+            .status()
+            .map_err(|e| format!("Set-Clipboard çalıştırılamadı: {e}"))?;
+        return st.success().then_some(()).ok_or_else(|| "panoya yazılamadı".into());
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let spawn_pipe = |prog: &str, args: &[&str]| -> Result<(), String> {
+            let mut child = Command::new(prog)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("{prog} çalıştırılamadı: {e}"))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(txt.as_bytes()).map_err(|e| e.to_string())?;
+            }
+            let _ = child.wait();
+            Ok(())
+        };
+        spawn_pipe("wl-copy", &[]).or_else(|_| spawn_pipe("xclip", &["-selection", "clipboard"]))
+    }
+}
+
+/// Çapraz platform pano okuma: Linux (wl-paste / xclip), macOS (pbpaste), Windows (PowerShell Get-Clipboard).
+fn clipboard_read() -> Result<String, String> {
+    use std::process::Command;
+    #[cfg(target_os = "macos")]
+    {
+        let o = Command::new("pbpaste")
+            .output()
+            .map_err(|e| format!("pbpaste çalıştırılamadı: {e}"))?;
+        return Ok(if o.status.success() {
+            String::from_utf8_lossy(&o.stdout).chars().take(4000).collect()
+        } else {
+            "(pano boş)".into()
+        });
+    }
+    #[cfg(windows)]
+    {
+        let o = Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Get-Clipboard -Raw"])
+            .output()
+            .map_err(|e| format!("Get-Clipboard çalıştırılamadı: {e}"))?;
+        return Ok(if o.status.success() {
+            String::from_utf8_lossy(&o.stdout).chars().take(4000).collect()
+        } else {
+            "(pano boş)".into()
+        });
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let out = Command::new("wl-paste")
+            .arg("--no-newline")
+            .output()
+            .or_else(|_| Command::new("xclip").args(["-o", "-selection", "clipboard"]).output())
+            .map_err(|e| format!("pano okunamadı: {e}"))?;
+        Ok(if out.status.success() {
+            String::from_utf8_lossy(&out.stdout).chars().take(4000).collect()
+        } else {
+            "(pano boş)".into()
+        })
+    }
+}
+
+#[tool_router]
+impl Vyra {
+    fn new(
+        inbox: Arc<Inbox>,
+        gate: Arc<std::sync::OnceLock<(u16, String)>>,
+        body: Arc<dyn Body>,
+    ) -> Self {
+        Self {
+            inbox,
+            gate,
+            body,
+            seen: Default::default(),
+            action_lock: Arc::new(tokio::sync::Mutex::new(())),
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    fn saw(&self) {
+        *self.seen.lock().unwrap() = vyra_core::focus::read().map(|f| f.id);
+    }
+
+    fn focus_ok(&self) -> Result<(), String> {
+        let seen = self.seen.lock().unwrap().clone();
+        vyra_core::focus::verdict(seen.as_deref(), vyra_core::focus::read().as_ref())
+    }
+
+    async fn run<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&dyn Body) -> BodyResult<T> + Send + 'static,
+    ) -> BodyResult<T> {
+        let b = self.body.clone();
+        tokio::task::spawn_blocking(move || f(b.as_ref()))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    #[tool(description = "List monitors and vision scope.")]
+    async fn monitors(&self) -> Result<CallToolResult, McpError> {
+        let s = vyra_core::settings::Settings::load();
+        let panel = s.monitor_mode().to_string();
+        let vision = s.vision_mode().to_string();
+        Ok(match self.run(|b| b.monitors()).await {
+            Ok(ms) => {
+                let mut lines = vec![format!("Panel ekranı: {panel} | Görüş kapsamı: {vision}")];
+                for m in ms {
+                    let tag = if m.primary { " [ana]" } else { "" };
+                    lines.push(format!(
+                        "- {} ({}x{} @ {},{}){tag}",
+                        m.name, m.width, m.height, m.x, m.y
+                    ));
+                }
+                text(lines.join("\n"))
+            }
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(description = "List open windows with title, monitor, geometry, focus.")]
+    async fn windows(&self) -> Result<CallToolResult, McpError> {
+        let wins = vyra_core::focus::read_windows();
+        if wins.is_empty() {
+            return Ok(text("(açık pencere bilgisi yok)"));
+        }
+        let lines: Vec<String> = wins
+            .iter()
+            .filter(|w| !w.class.to_lowercase().contains("vyra"))
+            .map(|w| {
+                let flags = match (w.active, w.minimized) {
+                    (true, _) => " [odakta]",
+                    (false, true) => " [küçültülmüş]",
+                    _ => "",
+                };
+                format!(
+                    "- {} \"{}\" | ekran: {} | ({},{},{},{}){flags}",
+                    w.class, w.caption, w.output, w.x, w.y, w.w, w.h
+                )
+            })
+            .collect();
+        Ok(text(lines.join("\n")))
+    }
+
+    #[tool(description = "Bring a window to front and focus it.")]
+    async fn focus_window(
+        &self,
+        Parameters(a): Parameters<FocusWindowArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        Ok(
+            match tokio::task::spawn_blocking(move || vyra_core::focus::activate_window(&a.target))
+                .await
+            {
+                Ok(Ok(m)) => {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    self.saw();
+                    let hint = app_shortcut_hint(&m);
+                    text(format!("{m}{hint}"))
+                }
+                Ok(Err(e)) => fail(e),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(description = "Window action: focus, close, minimize, maximize, move.")]
+    async fn window_action(
+        &self,
+        Parameters(a): Parameters<WindowActionArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        Ok(
+            match tokio::task::spawn_blocking(move || {
+                vyra_core::focus::window_action(&a.target, &a.action, a.monitor.as_deref())
+            })
+            .await
+            {
+                Ok(Ok(m)) => {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    self.saw();
+                    let hint = app_shortcut_hint(&m);
+                    text(format!("{m}{hint}"))
+                }
+                Ok(Err(e)) => fail(e),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(description = "Read/write clipboard (paste=true pastes with Ctrl+V).")]
+    async fn clipboard(
+        &self,
+        Parameters(a): Parameters<ClipboardArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let do_paste = a.paste.unwrap_or(false);
+        let action = a.action.trim().to_lowercase();
+        if action == "write" || action == "set" {
+            let _g = self.action_lock.lock().await;
+            let txt = a.text.unwrap_or_default();
+            let copied = tokio::task::spawn_blocking(move || clipboard_write(&txt))
+                .await
+                .map_err(|e| e.to_string());
+            if let Err(e) | Ok(Err(e)) = copied {
+                return Ok(fail(e));
+            }
+            if do_paste {
+                if let Err(e) = self.focus_ok() {
+                    return Ok(fail(e));
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                let paste_combo = if cfg!(target_os = "macos") { "cmd+v" } else { "ctrl+v" };
+                return Ok(match self.run(move |b| b.key(paste_combo)).await {
+                    Ok(()) => text("kopyalandı ve yapıştırıldı"),
+                    Err(e) => fail(e),
+                });
+            }
+            return Ok(text("panoya kopyalandı"));
+        }
+        Ok(
+            match tokio::task::spawn_blocking(move || match action.as_str() {
+                "read" | "get" => clipboard_read(),
+                x => Err(format!("bilinmeyen pano işlemi: {x} (read veya write)")),
+            })
+            .await
+            {
+                Ok(Ok(m)) => text(m),
+                Ok(Err(e)) => fail(e),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(description = "Take coordinate-ruled screenshot (use only when needed; zoom_x/zoom_y for 1:1 crop).")]
+    async fn screenshot(
+        &self,
+        Parameters(a): Parameters<ScreenshotArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        use base64::Engine;
+        // 1:1 doğal çözünürlük yakın çekim (zoom_x, zoom_y verilmişse)
+        if let (Some(zx), Some(zy)) = (a.zoom_x, a.zoom_y) {
+            let (zw, zh) = (480i32, 320i32);
+            let region = ((zx - zw / 2).max(0), (zy - zh / 2).max(0), zw, zh);
+            return Ok(match self.run(move |b| b.screenshot_crop(region)).await {
+                Ok(s) => {
+                    self.saw();
+                    let max_x = s.origin.0 + (s.width as f64 * s.scale).round() as i32;
+                    let max_y = s.origin.1 + (s.height as f64 * s.scale).round() as i32;
+                    CallToolResult::success(vec![
+                        ContentBlock::text(format!(
+                            "1:1 yakın çekim ({zx},{zy}); küresel aralık x={}..{}, y={}..{} (50 px artılar, 100 px etiketler)",
+                            s.origin.0, max_x, s.origin.1, max_y
+                        )),
+                        ContentBlock::image(
+                            base64::engine::general_purpose::STANDARD.encode(&s.jpeg),
+                            "image/jpeg",
+                        ),
+                    ])
+                }
+                Err(e) => fail(e),
+            });
+        }
+        let mon_arg = a.monitor.clone();
+        let restricted = mon_arg.is_none() && vyra_core::settings::Settings::load().vision_mode() != "all";
+        let all_ms = self.run(|b| b.monitors()).await.ok().unwrap_or_default();
+        Ok(match self.run(move |b| b.screenshots(mon_arg.as_deref())).await {
+            Ok(shots) => {
+                self.saw();
+                let mut blocks = Vec::with_capacity(shots.len() * 2 + 1);
+                let shown: Vec<&str> = shots.iter().filter_map(|s| s.monitor.as_deref()).collect();
+                let others: Vec<String> = all_ms
+                    .iter()
+                    .filter(|m| !shown.contains(&m.name.as_str()))
+                    .map(|m| format!("{} ({}x{} @ {},{})", m.name, m.width, m.height, m.x, m.y))
+                    .collect();
+                for s in &shots {
+                    let mon_desc = match &s.monitor {
+                        Some(name) => format!("monitör={name}"),
+                        None => "monitör=tüm_ekranlar".into(),
+                    };
+                    let max_x = s.origin.0 + (s.width as f64 * s.scale).round() as i32;
+                    let max_y = s.origin.1 + (s.height as f64 * s.scale).round() as i32;
+                    blocks.push(ContentBlock::text(format!(
+                        "{mon_desc}; geçerli küresel aralık x={}..{}, y={}..{} (veya monitor=\"{}\" + rx/ry=0..1000; görüntü {}x{}, scale={:.4})",
+                        s.origin.0,
+                        max_x,
+                        s.origin.1,
+                        max_y,
+                        s.monitor.as_deref().unwrap_or("auto"),
+                        s.width,
+                        s.height,
+                        s.scale
+                    )));
+                    blocks.push(ContentBlock::image(
+                        base64::engine::general_purpose::STANDARD.encode(&s.jpeg),
+                        "image/jpeg",
+                    ));
+                }
+                if !restricted && !others.is_empty() {
+                    blocks.push(ContentBlock::text(format!(
+                        "diğer monitörler (yaklaşmak için monitor parametresi ver): {}",
+                        others.join(", ")
+                    )));
+                }
+                CallToolResult::success(blocks)
+            }
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(description = "List registered code project folders.")]
+    async fn projects(&self) -> Result<CallToolResult, McpError> {
+        let s = vyra_core::settings::Settings::load();
+        Ok(text(if s.projects.is_empty() {
+            "Kayıtlı proje yok.".to_string()
+        } else {
+            s.projects
+                .iter()
+                .map(|p| format!("{} ({})", p.name, p.path))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }))
+    }
+
+    #[tool(description = "Run a coding task in a registered project.")]
+    async fn code(&self, Parameters(a): Parameters<CodeArgs>) -> Result<CallToolResult, McpError> {
+        let s = vyra_core::settings::Settings::load();
+        let pl = match code::plan(&s, &a.project, &a.task, a.level.as_deref()) {
+            Ok(p) => p,
+            Err(e) => return Ok(fail(e)),
+        };
+        let model = pl.model.clone();
+        Ok(match code::run(pl).await {
+            Ok(r) => text(format!("[{model}] {r}")),
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(description = "Ask a higher-tier model one concise question when stuck.")]
+    async fn consult(
+        &self,
+        Parameters(a): Parameters<ConsultArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let s = vyra_core::settings::Settings::load();
+        let pl = match code::consult_plan(&s, a.level.as_deref().unwrap_or("medium"), &a.question) {
+            Ok(p) => p,
+            Err(e) => return Ok(fail(e)),
+        };
+        let model = pl.model.clone();
+        Ok(match code::run(pl).await {
+            Ok(r) => text(format!("[{model}] {r}")),
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(
+        description = "Kullanıcının sesle söylediği metni bekler. Metin varsa hemen, yoksa süre dolana kadar bekleyip döner. 'sessizlik' dönerse tekrar çağır."
+    )]
+    async fn listen(
+        &self,
+        Parameters(a): Parameters<ListenArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if let Some((port, token)) = self.gate.get() {
+            let _ = ipc::publish(*port, token);
+        }
+        let secs = a.seconds.unwrap_or(45).min(600);
+        Ok(text(
+            self.inbox
+                .listen(Duration::from_secs(secs))
+                .await
+                .unwrap_or_else(|| "sessizlik".into()),
+        ))
+    }
+
+    #[tool(description = "Accessibility UI element tree with global coordinates.")]
+    async fn snapshot(
+        &self,
+        Parameters(a): Parameters<SnapshotArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        let max = a.max_nodes.unwrap_or(150) as usize;
+        let app_q = a.app.clone();
+        let query = a.query.clone();
+        Ok(
+            match self
+                .run(move |b| b.snapshot(app_q.as_deref(), query.as_deref(), max))
+                .await
+                .inspect(|_| self.saw())
+            {
+                Ok(nodes) if nodes.is_empty() => {
+                    #[cfg(target_os = "linux")]
+                    let apps = vyra_body::a11y::list_apps().await.unwrap_or_default();
+                    #[cfg(not(target_os = "linux"))]
+                    let apps: Vec<String> = vec![];
+                    if apps.is_empty() {
+                        text("(öğe bulunamadı)")
+                    } else {
+                        text(format!(
+                            "(öğe bulunamadı — açık erişilebilirlik uygulamaları: {})",
+                            apps.join(", ")
+                        ))
+                    }
+                }
+                Ok(nodes) => text(
+                    nodes
+                        .iter()
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                Err(e) => fail(e),
+            },
+        )
+    }
+
+    #[tool(description = "Click id, (monitor+rx/ry), or (x,y); pass app guard to prevent misclicks.")]
+    async fn click(
+        &self,
+        Parameters(a): Parameters<ClickArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        let prev_focus = vyra_core::focus::read().map(|f| f.id);
+        let (target, clicked_xy) = if let Some(id) = a.id {
+            (Target::Id(id), None)
+        } else {
+            let ms = self.run(|b| b.monitors()).await.ok().unwrap_or_default();
+            let (gx, gy) = match resolve_xy(&ms, a.monitor.as_deref(), a.rx, a.ry, a.x, a.y) {
+                Ok(p) => p,
+                Err(e) => return Ok(fail(e)),
+            };
+            let wins = vyra_core::focus::read_windows();
+            if let Err(e) = guard_click_point(gx, gy, a.app.as_deref(), &wins) {
+                return Ok(fail(e));
+            }
+            (Target::Xy(gx, gy), Some((gx, gy)))
+        };
+        let button = match a.button.as_deref().unwrap_or("left") {
+            "left" => Button::Left,
+            "right" => Button::Right,
+            "double" => Button::Double,
+            b => return Ok(fail(format!("bilinmeyen düğme: {b}"))),
+        };
+        Ok(match self.run(move |b| b.click(target, button)).await {
+            Ok(()) => {
+                let settle = match vyra_core::settings::Settings::load().speed_mode() {
+                    "deliberate" => 90,
+                    "balanced" => 60,
+                    _ => 45,
+                };
+                tokio::time::sleep(Duration::from_millis(settle)).await;
+                self.saw();
+                let xy_tag = clicked_xy
+                    .map(|(x, y)| format!(" @ ({x},{y})"))
+                    .unwrap_or_default();
+                let cur = vyra_core::focus::read()
+                    .map(|f| {
+                        let chg = if prev_focus.as_deref() != Some(f.id.as_str()) {
+                            "odak değişti → "
+                        } else {
+                            "odak: "
+                        };
+                        format!(
+                            " ({chg}{} \"{}\", {})",
+                            f.class,
+                            f.caption.chars().take(35).collect::<String>(),
+                            f.output
+                        )
+                    })
+                    .unwrap_or_default();
+                text(format!("tamam{xy_tag}{cur}"))
+            }
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(description = "Move pointer without clicking.")]
+    async fn hover(
+        &self,
+        Parameters(a): Parameters<HoverArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        let target = if let Some(id) = a.id {
+            Target::Id(id)
+        } else {
+            let ms = self.run(|b| b.monitors()).await.ok().unwrap_or_default();
+            match resolve_xy(&ms, a.monitor.as_deref(), a.rx, a.ry, a.x, a.y) {
+                Ok((gx, gy)) => Target::Xy(gx, gy),
+                Err(e) => return Ok(fail(e)),
+            }
+        };
+        Ok(match self.run(move |b| b.hover(target)).await {
+            Ok(()) => text("tamam"),
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(description = "Left-button drag between two global coordinates.")]
+    async fn drag(
+        &self,
+        Parameters(a): Parameters<DragArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        Ok(
+            match self
+                .run(move |b| b.drag((a.from_x, a.from_y), (a.to_x, a.to_y)))
+                .await
+            {
+                Ok(()) => {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    self.saw();
+                    text("tamam")
+                }
+                Err(e) => fail(e),
+            },
+        )
+    }
+
+    #[tool(description = "Type into focused field (app guard, optional clear and enter).")]
+    async fn type_text(
+        &self,
+        Parameters(a): Parameters<TypeArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        if let Some(want) = a.app.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(cur) = vyra_core::focus::read() {
+                if !focus_matches_app(want, &cur) {
+                    return Ok(fail(format!(
+                        "REDDEDİLDİ (yanlış pencere koruması): Odakta \"{want}\" değil, {} \"{}\" ({}) var; tek harf yazılmadı. Önce `focus_window(\"{want}\")` veya hedef kutuya `click` yap.",
+                        cur.class,
+                        cur.caption.chars().take(40).collect::<String>(),
+                        cur.output
+                    )));
+                }
+            }
+        }
+        if a.clear.unwrap_or(false) {
+            if let Err(e) = self.focus_ok() {
+                return Ok(fail(e));
+            }
+            if let Err(e) = self.run(|b| b.key("ctrl+a")).await {
+                return Ok(fail(e));
+            }
+            if let Err(e) = self.run(|b| b.key("Backspace")).await {
+                return Ok(fail(e));
+            }
+        }
+        let chars: Vec<char> = a.text.chars().collect();
+        for (i, part) in chars.chunks(8).enumerate() {
+            if let Err(e) = self.focus_ok() {
+                let done = i * 8;
+                return Ok(fail(if done == 0 {
+                    e
+                } else {
+                    format!("{done} karakter yazıldı, sonra durdum. {e}")
+                }));
+            }
+            let part: String = part.iter().collect();
+            if let Err(e) = self.run(move |b| b.type_text(&part)).await {
+                return Ok(fail(e));
+            }
+        }
+        if a.enter.unwrap_or(false) {
+            if let Err(e) = self.focus_ok() {
+                return Ok(fail(e));
+            }
+            if let Err(e) = self.run(|b| b.key("Enter")).await {
+                return Ok(fail(e));
+            }
+        }
+        let cur = vyra_core::focus::read()
+            .map(|f| format!(" (odak: {} \"{}\")", f.class, f.caption.chars().take(35).collect::<String>()))
+            .unwrap_or_default();
+        Ok(text(format!("tamam{cur}")))
+    }
+
+    #[tool(description = "Press key/shortcut and return updated focused window/tab title.")]
+    async fn key(&self, Parameters(a): Parameters<KeyArgs>) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        if is_blocked_key(&a.combo) {
+            return Ok(fail(format!(
+                "REDDEDİLDİ: \"{}\" sistem kilitleme/oturum kapatma kısayolu engellendi.",
+                a.combo
+            )));
+        }
+        if let Err(e) = self.focus_ok() {
+            return Ok(fail(e));
+        }
+        let combo_low = a.combo.to_lowercase();
+        let may_switch_tab = combo_low.contains("tab")
+            || combo_low == "ctrl+w"
+            || combo_low == "ctrl+shift+t"
+            || combo_low == "ctrl+t"
+            || (combo_low.starts_with("ctrl+") && combo_low.len() == 6);
+        let prev_cap = vyra_core::focus::read().map(|f| f.caption);
+        Ok(match self.run(move |b| b.key(&a.combo)).await {
+            Ok(()) => {
+                // Sekme/pencere değiştiren kısayolda KWin başlığı güncellensin, ek screenshot gerekmesin!
+                let wait_ms = if may_switch_tab { 130 } else { 50 };
+                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                self.saw();
+                let cur = vyra_core::focus::read()
+                    .map(|f| {
+                        let chg = if prev_cap.as_deref() != Some(f.caption.as_str()) {
+                            "yeni odak: "
+                        } else {
+                            "odak: "
+                        };
+                        format!(
+                            " ({chg}{} \"{}\", {})",
+                            f.class,
+                            f.caption.chars().take(65).collect::<String>(),
+                            f.output
+                        )
+                    })
+                    .unwrap_or_default();
+                text(format!("tamam{cur}"))
+            }
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(description = "Scroll wheel (up/down/left/right).")]
+    async fn scroll(
+        &self,
+        Parameters(a): Parameters<ScrollArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        let dir = match a.direction.as_str() {
+            "up" => Dir::Up,
+            "down" => Dir::Down,
+            "left" => Dir::Left,
+            "right" => Dir::Right,
+            d => return Ok(fail(format!("bilinmeyen yön: {d}"))),
+        };
+        let n = a.amount.unwrap_or(3);
+        Ok(match self.run(move |b| b.scroll(dir, n)).await {
+            Ok(()) => text("tamam"),
+            Err(e) => fail(e),
+        })
+    }
+
+    #[tool(description = "Open app, URL, URI, or file/folder; focuses if already running.")]
+    async fn open(&self, Parameters(a): Parameters<OpenArgs>) -> Result<CallToolResult, McpError> {
+        let _g = self.action_lock.lock().await;
+        Ok(
+            match tokio::task::spawn_blocking(move || {
+                vyra_core::launch::open_with(&a.target, a.app.as_deref())
+            })
+            .await
+            {
+                Ok(Ok(m)) => {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    self.saw();
+                    let hint = app_shortcut_hint(&m);
+                    text(format!("{m}{hint}"))
+                }
+                Ok(Err(e)) => fail(e),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(description = "Media & volume control (verifies MPRIS title; for focused web media tab use key('k')).")]
+    async fn media(
+        &self,
+        Parameters(a): Parameters<MediaArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let act = a.action.trim().to_lowercase();
+        if matches!(act.as_str(), "volume_set" | "set_volume") {
+            if let Some(p) = a.percent.filter(|&p| p > 100) {
+                return Ok(fail(format!(
+                    "Geçersiz ses düzeyi: %{p} (izin verilen aralık 0–100). Sesi %100'e ÇIKARMA ve değiştirme; kullanıcıya sesin en fazla %100 olabileceğini ve konuşmada örn. \"%25\" gibi başka bir değer mi demek istediğini kısaca sor."
+                )));
+            }
+        }
+        let Some(m) = vyra_core::media::Media::parse(&a.action, a.percent) else {
+            return Ok(fail(format!(
+                "bilinmeyen işlem veya eksik yüzde: {} (volume_set için percent=0..100 gerekir)",
+                a.action
+            )));
+        };
+        let app = a.app.clone();
+        Ok(
+            match tokio::task::spawn_blocking(move || {
+                vyra_core::media::run_with_app(m, vyra_core::media::Target::Any, app.as_deref())
+            })
+            .await
+            {
+                Ok(Ok(msg)) => text(msg),
+                Ok(Err(e)) => fail(e),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(description = "Short sleep (max 3000 ms).")]
+    async fn wait(&self, Parameters(a): Parameters<WaitArgs>) -> Result<CallToolResult, McpError> {
+        tokio::time::sleep(Duration::from_millis(a.ms.min(3_000))).await;
+        Ok(text("tamam"))
+    }
+
+    #[tool(description = "OS control: info, list_apps, find_file, kill_app, brightness, sleep, lock, shutdown/reboot (confirmed=true after user confirms).")]
+    async fn system(
+        &self,
+        Parameters(a): Parameters<SystemArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let act = a.action.trim().to_lowercase();
+        let confirmed = a.confirmed.unwrap_or(false);
+        Ok(
+            match tokio::task::spawn_blocking(move || match act.as_str() {
+                "info" | "status" => Ok(vyra_core::sysops::system_info()),
+                "list_apps" | "apps" | "dock" => {
+                    let q = if act == "dock" && a.query.is_none() {
+                        Some("dock".to_string())
+                    } else {
+                        a.query
+                    };
+                    Ok(vyra_core::sysops::list_apps(q.as_deref()))
+                }
+                "find_file" | "find" => {
+                    vyra_core::sysops::find_file(a.query.as_deref().unwrap_or(""), a.dir.as_deref())
+                }
+                "kill_app" | "kill" | "close_app" => {
+                    vyra_core::sysops::kill_app(a.query.as_deref().unwrap_or(""))
+                }
+                "brightness" => vyra_core::sysops::brightness(a.percent.unwrap_or(70)),
+                "shutdown" | "poweroff" | "reboot" | "restart" | "sleep" | "suspend" | "lock" => {
+                    vyra_core::sysops::power(&act, confirmed)
+                }
+                other => Err(format!(
+                    "bilinmeyen sistem işlemi: {other} (info, list_apps, find_file, kill_app, brightness, sleep, lock, shutdown, reboot)"
+                )),
+            })
+            .await
+            {
+                Ok(Ok(m)) => text(m),
+                Ok(Err(e)) => fail(e),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(description = "Local persistent memory: list, remember, remember_procedure, add_vocab, forget (no secrets).")]
+    async fn memory(
+        &self,
+        Parameters(a): Parameters<MemoryArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        let act = a.action.trim().to_lowercase();
+        Ok(
+            match tokio::task::spawn_blocking(move || {
+                let mut mem = vyra_core::memory::Memory::load();
+                let res = match act.as_str() {
+                    "list" | "search" | "get" => {
+                        return Ok(mem.format_list(a.key.as_deref().or(a.value.as_deref())));
+                    }
+                    "remember" | "save" | "set" => mem.remember_fact(
+                        a.kind.as_deref().unwrap_or("fact"),
+                        a.key.as_deref().unwrap_or(""),
+                        a.value.as_deref().unwrap_or(""),
+                    )?,
+                    "remember_procedure" | "procedure" => mem.remember_procedure(
+                        a.kind.as_deref().unwrap_or(""),
+                        a.key.as_deref().unwrap_or(""),
+                        a.value.as_deref().unwrap_or(""),
+                    )?,
+                    "add_vocab" | "vocab" => {
+                        let raw = a.value.as_deref().or(a.key.as_deref()).unwrap_or("");
+                        let n = mem.add_vocab_terms(&[raw]);
+                        format!("{n} terim ses sözlüğüne eklendi")
+                    }
+                    "forget" | "delete" | "remove" => {
+                        let q = a.key.as_deref().or(a.value.as_deref()).unwrap_or("");
+                        let n = mem.forget(q);
+                        format!("{n} hafıza kaydı silindi")
+                    }
+                    other => {
+                        return Err(format!(
+                            "bilinmeyen hafıza işlemi: {other} (list, remember, remember_procedure, add_vocab, forget)"
+                        ));
+                    }
+                };
+                mem.save()?;
+                vyra_core::machine::invalidate_cache();
+                Ok(res)
+            })
+            .await
+            {
+                Ok(Ok(m)) => text(m),
+                Ok(Err(e)) => fail(e),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for Vyra {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+/// Jetonlu söz kapısı: ilk satır jeton olmalı, sonrakiler söylenen metin.
+async fn serve_ipc(
+    inbox: Arc<Inbox>,
+    gate: Arc<std::sync::OnceLock<(u16, String)>>,
+) -> std::io::Result<()> {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let token = ipc::new_token();
+    let _ = gate.set((l.local_addr()?.port(), token.clone()));
+    loop {
+        let (s, _) = l.accept().await?;
+        let (inbox, token) = (inbox.clone(), token.clone());
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(s).lines();
+            if lines.next_line().await.ok().flatten().as_deref() != Some(token.as_str()) {
+                return;
+            }
+            while let Ok(Some(line)) = lines.next_line().await {
+                if !line.trim().is_empty() {
+                    inbox.push(line);
+                }
+            }
+        });
+    }
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let inbox = Arc::new(Inbox::default());
+    let gate = Arc::new(std::sync::OnceLock::new());
+    let (i, g) = (inbox.clone(), gate.clone());
+    tokio::spawn(async move {
+        if let Err(e) = serve_ipc(i, g).await {
+            eprintln!("söz kapısı açılamadı: {e}");
+        }
+    });
+    let (body, why) = vyra_body::default_body();
+    if let Some(w) = why {
+        eprintln!("beden kurulamadı: {w}");
+    }
+    let r = Vyra::new(inbox, gate, body)
+        .serve(rmcp::transport::stdio())
+        .await?
+        .waiting()
+        .await;
+    ipc::unpublish();
+    r?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vyra_core::{body::Monitor, focus::WindowInfo};
+
+    fn monitors() -> Vec<Monitor> {
+        vec![
+            Monitor { name: "DP-2".into(), x: 1080, y: 0, width: 1920, height: 1080, primary: true },
+            Monitor { name: "DP-1".into(), x: 0, y: 0, width: 1080, height: 1920, primary: false },
+        ]
+    }
+
+    fn windows() -> Vec<WindowInfo> {
+        vec![
+            WindowInfo { id: "{1}".into(), class: "herdr-app".into(), caption: "Herdr".into(), output: "DP-1".into(), x: 0, y: 26, w: 1080, h: 1822, ..Default::default() },
+            WindowInfo { id: "{2}".into(), class: "com.ktechpit.whatsie".into(), caption: "WhatsApp — Whatsie".into(), output: "DP-2".into(), x: 1080, y: 26, w: 1920, h: 982, ..Default::default() },
+            WindowInfo { id: "{3}".into(), class: "vyra-app".into(), caption: "Vyra".into(), output: "DP-2".into(), x: 1810, y: 26, w: 460, h: 58, ..Default::default() },
+        ]
+    }
+
+    #[test]
+    fn normalize_ve_olu_bolge_cozumu() {
+        let ms = monitors();
+        let (x, y) = resolve_xy(&ms, Some("DP-2"), Some(500), Some(500), None, None).unwrap();
+        assert!((2035..=2045).contains(&x) && (535..=545).contains(&y), "({x},{y})");
+        assert_eq!(resolve_xy(&ms, Some("DP-1"), Some(0), Some(0), None, None).unwrap(), (0, 0));
+        assert!(resolve_xy(&ms, None, None, None, Some(2000), Some(1500)).is_err());
+        assert_eq!(resolve_xy(&ms, None, None, None, Some(1500), Some(500)).unwrap(), (1500, 500));
+    }
+
+    #[test]
+    fn yanlis_pencere_ve_panel_tiklamasi_reddedilir() {
+        let ws = windows();
+        assert!(guard_click_point(2000, 50, None, &ws).is_err());
+        let err = guard_click_point(640, 680, Some("WhatsApp"), &ws).unwrap_err();
+        assert!(err.contains("Herdr") && err.contains("DP-2"), "{err}");
+        assert!(guard_click_point(2000, 500, Some("WhatsApp"), &ws).is_ok());
+    }
+
+    #[test]
+    fn tehlikeli_tuslar_engellenir() {
+        assert!(is_blocked_key("Super+L"));
+        assert!(is_blocked_key("ctrl+alt+del"));
+        assert!(is_blocked_key("ctrl+alt+F2"));
+        assert!(!is_blocked_key("ctrl+k"));
+        assert!(!is_blocked_key("ctrl+shift+t"));
+        assert!(!is_blocked_key("Enter"));
+    }
+}

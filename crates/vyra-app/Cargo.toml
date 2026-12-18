@@ -1,0 +1,36 @@
+[package]
+name = "vyra-app"
+description = "Vyra masaüstü uygulaması: kurulum sihirbazı ve ayarlar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+vyra-core = { path = "../vyra-core" }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+serde = { version = "1.0.230", features = ["derive"] }
+vyra-bridge = { version = "0.1.0", path = "../vyra-bridge" }
+serde_json = "1.0.157"
+vyra-audio = { version = "0.1.0", path = "../vyra-audio" }
+vyra-setup = { version = "0.1.0", path = "../vyra-setup" }
+vyra-stt = { version = "0.1.0", path = "../vyra-stt" }
+vyra-body = { path = "../vyra-body" }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-single-instance = "2.5.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5.19", default-features = false, features = ["blocking-api", "async-io"] }
+gtk = "0.19"
+gdk = "0.19"
+gdkwayland-sys = "0.19"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+
+[features]
+# Konuşma tanıma ekran kartında (Vulkan). Derlemede Vulkan başlıkları ve glslc gerekir; çalışırken kart yoksa işlemciye düşer.
+gpu = ["vyra-stt/gpu"]

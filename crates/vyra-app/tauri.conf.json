@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vyra",
+  "version": "0.1.0",
+  "identifier": "app.vyra.desktop",
+  "build": {
+    "frontendDist": "./ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "wizard",
+        "title": "Vyra",
+        "width": 900,
+        "height": 640,
+        "resizable": false,
+        "center": true,
+        "decorations": true,
+        "transparent": false,
+        "maximizable": false
+      },
+      {
+        "label": "pill",
+        "title": "Vyra",
+        "url": "pill.html",
+        "width": 460,
+        "height": 58,
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "focus": false,
+        "visible": false,
+        "shadow": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'"
+    }
+  },
+  "bundle": {
+    "active": false
+  }
+}

@@ -1,0 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["crates/vyra-core", "crates/vyra-mcp", "crates/vyra-app", "crates/vyra-setup", "crates/vyra-bridge", "crates/vyra-body", "crates/vyra-stt", "crates/vyra-audio"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"

@@ -1,0 +1,105 @@
+/* Dinamik ada, cam kapsül. Hareket değerleri cc-island'dan (MIT, © 2026 moment): yaylı genişlik/yükseklik geçişi,
+   bulanıklıkla değişen görünümler, harf harf dönen durum yazısı. Renk arkadaki masaüstünden örneklenir (--tint);
+   KWin bulanıklığı varsa gövde yarı saydam camdır (body.glass), yoksa aynı renkte opak kalır. */
+:root{--spring:cubic-bezier(.34,1.5,.5,1);--smooth:cubic-bezier(.2,.8,.2,1);--morph:cubic-bezier(.32,1.32,.46,1);--out:cubic-bezier(.23,1,.32,1);
+  --fg:#fff;--fg2:rgba(255,255,255,.9);--dim:rgba(255,255,255,.62);--dim2:rgba(255,255,255,.48);--accent:#F4F4F6;--bad:#ff6961;--icon:rgba(255,255,255,.78);--hover:rgba(255,255,255,.12);--ring:rgba(255,255,255,.1);--chip:rgba(255,255,255,.12);--sh-lo:rgba(255,255,255,.5);--sh-hi:#fff;--spec:rgba(255,255,255,.3);--edge:rgba(0,0,0,.22);--sheen:rgba(255,255,255,.09)}
+/* Gövde rengi arkadaki üst çubuktan/masaüstünden örneklenir (pill-tint); açık zeminde yazılar koyulaşır. */
+body.light{--fg:#000;--fg2:rgba(0,0,0,.85);--dim:rgba(0,0,0,.58);--dim2:rgba(0,0,0,.45);--accent:#087f66;--bad:#c4000f;--icon:rgba(0,0,0,.72);--hover:rgba(0,0,0,.08);--ring:rgba(0,0,0,.1);--chip:rgba(0,0,0,.07);--sh-lo:rgba(0,0,0,.45);--sh-hi:#000;--spec:rgba(255,255,255,.85);--edge:rgba(0,0,0,.08);--sheen:rgba(255,255,255,.35)}
+*{box-sizing:border-box}
+button{-webkit-appearance:none;appearance:none;background:none;font:inherit;color:inherit}
+html,body{margin:0;height:100%;background:transparent;color:var(--fg);font:14px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text","Inter Variable",Inter,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;overflow:hidden;-webkit-font-smoothing:antialiased}
+/* Çentik: üst çubuğa yapışık (cc-island "notch"), yalnız alt köşeler yuvarlak; gölge için yanlarda ve altta pay. */
+body{display:flex;justify-content:center;padding:0 20px 24px}
+#pill{position:relative;align-self:flex-start;flex:none;width:var(--w,132px);height:var(--h,34px);display:flex;flex-direction:column;overflow:hidden;
+  border-radius:0 0 var(--r,17px) var(--r,17px);background:rgb(var(--tint,44,44,49));color:var(--fg);
+  /* cam: alt kenarda ince ışık çizgisi + koyu kenar, yanlarda ince çizgi, yumuşak iki katlı gölge (üst kenar çubuğa kaynaşır) */
+  box-shadow:0 10px 30px rgba(0,0,0,.26),0 1px 3px rgba(0,0,0,.18),inset 0 -1px 0 var(--edge),inset 0 -1.5px 0 var(--spec),inset .5px 0 0 var(--ring),inset -.5px 0 0 var(--ring);
+  transition:width .62s var(--morph),height .62s var(--morph),border-radius .5s var(--smooth),box-shadow .4s,transform .38s var(--spring),background-color .6s var(--smooth);
+  animation:boot .7s var(--spring) both}
+@keyframes boot{from{opacity:0;transform:translateY(-10px) scale(.72)}}
+#pill.bump{transform:scale(1.045)}
+#pill::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(0deg,var(--sheen),transparent 45%)}
+#pill>*{position:relative}
+body.glass #pill{background:rgba(var(--tint,44,44,49),.5)}
+/* macOS çentikli ekran: ada donanım çentiğinin üstüne oturur, onunla tek parça görünsün diye saf siyah ve camsız. */
+body.notch #pill,body.notch.glass #pill{background:#000;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+body.notch #pill::before{display:none}
+body.notch #pill{padding-top:var(--nt,0)}
+body.notch #idle>*{visibility:hidden}
+body.glass.light #pill{background:rgba(var(--tint,236,236,240),.6)}
+[hidden]{display:none!important}
+.slot{flex:none;display:flex;align-items:center;gap:4px;width:100%;height:var(--row,48px);padding:0 6px 0 16px;animation:view .42s var(--spring) both}
+@keyframes view{from{opacity:0;filter:blur(9px);transform:translateY(5px) scale(.92)}}
+
+/* boşta: küçük çentik */
+#idle{justify-content:center;gap:8px;padding:0 14px;cursor:pointer}
+#iname{font-size:12.5px;font-weight:600;letter-spacing:.01em;color:var(--dim)}
+.bars{display:flex;align-items:center;gap:2px;height:12px}
+.bars i{width:3px;height:100%;border-radius:2px;background:var(--accent);opacity:.85;transform-origin:50% 50%;animation:breathe 2.4s ease-in-out infinite}
+body.muted .bars i,body.mic-off .bars i{background:var(--dim2);animation:none;transform:scaleY(.35);opacity:.55}
+body.muted #iname{color:var(--bad)}
+/* Devam dinleme penceresi: iş bittikten sonra tekrar "Hey Vyra" gerekmeden konuşulabilecek süreyi gösteren ince alt çizgi */
+#fbar{position:absolute;left:18px;right:18px;bottom:0;height:2px;border-radius:99px;overflow:hidden;pointer-events:none;opacity:0;transition:opacity .25s}
+#fbar.on{opacity:1}
+#fbar i{display:block;width:100%;height:100%;background:var(--accent);transform-origin:center;transform:scaleX(1)}
+.bars i:nth-child(2){animation-delay:-.8s}.bars i:nth-child(3){animation-delay:-1.6s}
+@keyframes breathe{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(1)}}
+
+#txt{flex:1;min-width:0;height:36px;background:none;border:0;outline:0;color:inherit;font:inherit;font-size:15px;caret-color:var(--accent)}
+#txt::placeholder{color:var(--dim2)}
+.ib{flex:none;width:32px;height:32px;border-radius:50%;border:0;padding:0;background:transparent;color:var(--icon);display:grid;place-items:center;cursor:pointer;transition:background .16s,color .16s,transform .14s var(--out)}
+.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+@media (hover:hover) and (pointer:fine){.ib:hover{background:var(--hover);color:var(--fg)}}
+.ib:active{transform:scale(.94)}
+.ib.dim{color:var(--dim2);width:28px;height:28px}
+.ib.solid{background:var(--fg);color:var(--bg,#2c2c31)}.ib.solid:hover{background:var(--fg);color:var(--bg,#2c2c31);filter:brightness(1.1)}
+.ib[aria-pressed=true]{background:#ff453a26;color:var(--bad)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:99px}
+#wave{flex:1;min-width:0;height:36px;border:0;padding:0;background:none;cursor:pointer;border-radius:99px}
+#cv{width:100%;height:36px;display:block}
+#hint{flex:none;font-size:12.5px;color:var(--dim);min-width:68px;text-align:right}
+body.speech #hint{color:var(--accent)}
+
+/* çalışırken: yayılan halkalı nokta + harf harf dönen, üstünden ışık geçen durum fiili */
+.orb{position:relative;flex:none;width:8px;height:8px;margin-right:6px;border-radius:50%;background:var(--accent)}
+.orb::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--accent);animation:ring 1.4s ease-out infinite}
+@keyframes ring{from{transform:scale(1);opacity:.9}to{transform:scale(2.6);opacity:0}}
+#label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14.5px;font-weight:600;perspective:300px}
+.shimmer{color:transparent;background:linear-gradient(100deg,var(--sh-lo) 0%,var(--sh-lo) 38%,var(--sh-hi) 50%,var(--sh-lo) 62%,var(--sh-lo) 100%) 100% 0/250% 100% no-repeat;-webkit-background-clip:text;background-clip:text;animation:shine 1.8s linear infinite}
+@keyframes shine{to{background-position:-50% 0}}
+#label.flipping{color:var(--fg2);background:none;animation:none}
+#label .flap{display:inline-block;white-space:pre;backface-visibility:hidden;transform-origin:50% 62%;animation:flap .45s var(--spring) both;animation-delay:calc(var(--i)*26ms)}
+@keyframes flap{from{opacity:0;transform:rotateX(80deg);filter:blur(3px)}60%{opacity:1}to{opacity:1;transform:none;filter:none}}
+
+/* iş sürerken mikrofon açıksa: sese tepki veren küçük dalga (konuşunca vurgu rengi) */
+#ear{display:flex;align-items:center;gap:2px;height:18px;margin-right:8px;animation:view .42s var(--spring) both}
+#ear i{width:3px;height:100%;border-radius:2px;background:var(--dim);transform:scaleY(.18);transition:transform .09s linear,background-color .2s}
+body.speech #ear i{background:var(--accent)}
+/* yanıt: gövde büyüdükçe görünür; uzun metin kendi içinde kayar; eylem çubuğu altta ayrı satırdadır (asla metnin üstüne binmez) */
+#reply{position:relative;flex:none;width:420px;display:flex;flex-direction:column;opacity:0;transition:opacity .22s}
+#reply.open{opacity:1;transition-delay:.06s}
+#reply .rt{flex:0 1 auto;min-height:0;max-height:232px;overflow-y:auto;overflow-x:hidden;padding:2px 16px 6px 16px;user-select:text;scrollbar-width:thin;scrollbar-color:var(--hover) transparent;overscroll-behavior:contain}
+#reply .rbar{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:2px 12px 9px 12px}
+#reply .rcopy,#reply .rdismiss{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border:0;border-radius:99px;background:var(--chip);color:var(--dim);font:500 11px/1 inherit;cursor:pointer;opacity:.72;transition:opacity .16s,background .16s,color .16s}
+#reply .rdismiss{width:22px;padding:0;justify-content:center;font-size:13px}
+#reply:hover .rcopy,#reply:hover .rdismiss,#reply .rcopy:focus-visible,#reply .rcopy.ok{opacity:1}
+#reply .rcopy:hover,#reply .rdismiss:hover{background:var(--hover);color:var(--fg)}
+#reply .rcopy.ok{color:var(--accent)}
+#reply .rcopy svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#reply p{margin:0 0 .6em;color:var(--fg2);font-size:14.5px;line-height:1.58;letter-spacing:-.006em;text-wrap:pretty;overflow-wrap:anywhere;hyphens:auto}
+#reply p:last-child{margin-bottom:0}
+#reply p.li{position:relative;padding-left:18px;margin-bottom:.35em}
+#reply p.li::before{content:attr(data-m);position:absolute;left:2px;top:0;color:var(--accent);font-weight:600}
+#reply .rt.more-below{-webkit-mask-image:linear-gradient(#000 calc(100% - 26px),transparent);mask-image:linear-gradient(#000 calc(100% - 26px),transparent)}
+#reply .rt.more-above{-webkit-mask-image:linear-gradient(transparent,#000 22px);mask-image:linear-gradient(transparent,#000 22px)}
+#reply .rt.more-above.more-below{-webkit-mask-image:linear-gradient(transparent,#000 22px,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(transparent,#000 22px,#000 calc(100% - 26px),transparent)}
+#reply strong{color:var(--fg);font-weight:600}
+#reply code{padding:1px 6px;border-radius:6px;background:var(--chip);color:var(--fg);font:12.5px/1.4 ui-monospace,"JetBrains Mono","Geist Mono",SFMono-Regular,Menlo,monospace}
+/* kelime kelime belirme: bulanıktan netliğe */
+#reply .w{display:inline-block;animation:word .5s var(--out) both;animation-delay:var(--d,0ms)}
+#reply code.w{display:inline}
+@keyframes word{from{opacity:0;filter:blur(5px);transform:translateY(5px)}}
+body.error #pill{animation:shake .5s}
+body.error #reply p{color:var(--bad)}
+@keyframes shake{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
+@media (prefers-reduced-motion:reduce){#pill,.slot,#reply .w,#label .flap,.bars i,.orb::after{animation:none!important}#pill{transition:none}.shimmer{animation:none;color:var(--fg2);background:none}}

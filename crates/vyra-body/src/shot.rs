@@ -1,0 +1,488 @@
+//! Ekran görüntüsü: masaüstü aracının PNG'sini veya KWin ham piksellerini alır,
+//! istenirse tek bir monitöre kırpar ve uzun kenar `MAX` pikselde JPEG'e küçültür.
+use image::{codecs::jpeg::JpegEncoder, imageops::FilterType};
+#[cfg(target_os = "linux")]
+use std::process::Command;
+use vyra_core::body::{BodyResult, Shot};
+
+pub const MAX: u32 = 1280;
+/// Çoklu monitörde aynı anda dönen her bir kare için uzun kenar (net, hızlı ve ~%35 daha az görüntü jetonu).
+pub const MULTI_MAX: u32 = 1024;
+
+pub type Region = (i32, i32, i32, i32);
+
+/// Sırayla denenen yakalayıcılar: (program, argümanlar; `{}` dosya yolu).
+#[cfg(target_os = "linux")]
+const TOOLS: &[(&str, &[&str])] = &[
+    ("spectacle", &["-b", "-n", "-f", "-o", "{}"]),
+    ("grim", &["{}"]),
+    ("gnome-screenshot", &["-f", "{}"]),
+    ("scrot", &["-o", "{}"]),
+    ("import", &["-window", "root", "{}"]),
+];
+
+#[cfg(target_os = "linux")]
+pub fn capture(bounds: (i32, i32, i32, i32)) -> BodyResult<Shot> {
+    capture_region(bounds, None, None)
+}
+
+/// `workspace`: tüm masaüstünün mantıksal sınır kutusu `(x, y, w, h)`.
+/// `region`: kırpılacak monitör `(x, y, w, h)` veya `None` (tüm masaüstü).
+#[cfg(target_os = "linux")]
+pub fn capture_region(
+    workspace: (i32, i32, i32, i32),
+    region: Option<(i32, i32, i32, i32)>,
+    monitor: Option<String>,
+) -> BodyResult<Shot> {
+    let img = screen()?;
+    encode_region(&img, workspace, region, monitor, MAX)
+}
+
+/// Belirli bir küresel ekran dikdörtgenini 1:1 doğal çözünürlükte (ince 50 px cetvelle) kırpar.
+#[cfg(target_os = "linux")]
+pub fn capture_crop(workspace: Region, region: Region) -> BodyResult<Shot> {
+    let img = screen()?;
+    encode_region_with_step(&img, workspace, Some(region), Some("zoom".into()), MAX, 100, 50)
+}
+
+/// Tek ekran yakalamadan birden fazla monitörü ayrı net karelere kırpar (2–3 monitör için sıfır siyah boşluk, ~50 ms).
+#[cfg(target_os = "linux")]
+pub fn capture_many(workspace: Region, regions: &[(String, Region)]) -> BodyResult<Vec<Shot>> {
+    let img = screen()?;
+    let limit = if regions.len() == 1 { MAX } else { MULTI_MAX };
+    regions
+        .iter()
+        .map(|(name, r)| encode_region(&img, workspace, Some(*r), Some(name.clone()), limit))
+        .collect()
+}
+
+/// Tüm masaüstünün görüntüsü. Önce KWin'den ham piksel (PNG yok, ~10 kat hızlı), olmazsa masaüstü aracı.
+#[cfg(target_os = "linux")]
+fn screen() -> BodyResult<image::DynamicImage> {
+    match kwin_raw() {
+        Ok(img) => return Ok(img),
+        Err(e) if std::env::var_os("VYRA_LOG").is_some() => {
+            eprintln!("[vyra] KWin görüntüsü yok, araç kullanılıyor: {e}")
+        }
+        Err(_) => {}
+    }
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let file = dir.path().join("s.png");
+    grab(&file)?;
+    image::open(&file).map_err(|e| e.to_string())
+}
+
+/// KWin `ScreenShot2.CaptureWorkspace`: piksel verisi bizim verdiğimiz soketten ham gelir.
+#[cfg(target_os = "linux")]
+fn kwin_raw() -> BodyResult<image::DynamicImage> {
+    use std::collections::HashMap;
+    use std::io::Read;
+    use zbus::zvariant::{Fd, OwnedValue, Value};
+    let (mut rd, wr) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = vec![];
+        rd.read_to_end(&mut buf).map(|_| buf)
+    });
+    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
+    let proxy = zbus::blocking::Proxy::new(
+        &conn,
+        "org.kde.KWin",
+        "/org/kde/KWin/ScreenShot2",
+        "org.kde.KWin.ScreenShot2",
+    )
+    .map_err(|e| e.to_string())?;
+    let mut opts: HashMap<&str, Value> = HashMap::new();
+    opts.insert("include-cursor", false.into());
+    let meta: HashMap<String, OwnedValue> = proxy
+        .call("CaptureWorkspace", &(opts, Fd::from(&wr)))
+        .map_err(|e| e.to_string())?;
+    drop(wr);
+    let get = |k: &str| {
+        meta.get(k)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or(format!("KWin yanıtında {k} yok"))
+    };
+    let (w, h, stride, fmt) = (get("width")?, get("height")?, get("stride")?, get("format")?);
+    let buf = reader
+        .join()
+        .map_err(|_| "okuma iş parçacığı düştü")?
+        .map_err(|e| e.to_string())?;
+    raw_to_rgb(&buf, w, h, stride, fmt).map(image::DynamicImage::ImageRgb8)
+}
+
+/// QImage biçimleri: 4/5/6 (RGB32, ARGB32, ön çarpımlı) bellekte B,G,R,A; 16-18 (RGBX/RGBA8888) R,G,B,A.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn raw_to_rgb(buf: &[u8], w: u32, h: u32, stride: u32, fmt: u32) -> BodyResult<image::RgbImage> {
+    let bgr = match fmt {
+        4..=6 => true,
+        16..=18 => false,
+        f => return Err(format!("bilinmeyen görüntü biçimi {f}")),
+    };
+    if w == 0
+        || h == 0
+        || (stride as usize) < w as usize * 4
+        || buf.len() < stride as usize * h as usize
+    {
+        return Err("eksik görüntü verisi".into());
+    }
+    let mut out = Vec::with_capacity(w as usize * h as usize * 3);
+    for row in buf.chunks_exact(stride as usize).take(h as usize) {
+        for p in row[..w as usize * 4].as_chunks::<4>().0 {
+            out.extend_from_slice(&if bgr {
+                [p[2], p[1], p[0]]
+            } else {
+                [p[0], p[1], p[2]]
+            });
+        }
+    }
+    image::RgbImage::from_raw(w, h, out).ok_or("görüntü boyutu tutmadı".into())
+}
+
+/// Panelin arkasındaki rengi bulur: monitörün en üst şeridinden, panelin iki yanından ortanca renk.
+#[cfg(target_os = "linux")]
+pub fn backdrop(
+    mon: (i32, i32, i32, i32),
+    origin: (i32, i32),
+    half: i32,
+    top: i32,
+) -> BodyResult<([u8; 3], [u8; 3])> {
+    let img = screen()?.to_rgb8();
+    let bar = if top >= 8 {
+        (mon.1 + 2, mon.1 + top - 2)
+    } else {
+        (mon.1 + 4, mon.1 + 20)
+    };
+    let content = (mon.1 + top.max(0) + 8, mon.1 + top.max(0) + 44);
+    let a = median_strip(&img, mon, origin, half, bar).ok_or("örneklenecek alan yok")?;
+    let b = median_strip(&img, mon, origin, half, content).unwrap_or(a);
+    Ok((a, b))
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn median_strip(
+    img: &image::RgbImage,
+    mon: (i32, i32, i32, i32),
+    origin: (i32, i32),
+    half: i32,
+    rows: (i32, i32),
+) -> Option<[u8; 3]> {
+    let cx = mon.0 + mon.2 / 2;
+    let mut px = vec![];
+    for y in rows.0..rows.1 {
+        for x in (cx - half - 140..cx - half - 20).chain(cx + half + 20..cx + half + 140) {
+            let (ix, iy) = (x - origin.0, y - origin.1);
+            if ix >= 0 && iy >= 0 && (ix as u32) < img.width() && (iy as u32) < img.height() {
+                px.push(img.get_pixel(ix as u32, iy as u32).0);
+            }
+        }
+    }
+    if px.is_empty() {
+        return None;
+    }
+    let mut out = [0u8; 3];
+    for (c, o) in out.iter_mut().enumerate() {
+        let mut v: Vec<u8> = px.iter().map(|p| p[c]).collect();
+        v.sort_unstable();
+        *o = v[v.len() / 2];
+    }
+    Some(out)
+}
+
+#[cfg(target_os = "linux")]
+fn grab(file: &std::path::Path) -> BodyResult<()> {
+    let mut last = Err(String::new());
+    for i in 0..4 {
+        if i > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(250 * i));
+        }
+        last = grab_once(file);
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
+#[cfg(target_os = "linux")]
+fn grab_once(file: &std::path::Path) -> BodyResult<()> {
+    let path = file.to_string_lossy().to_string();
+    let mut tried = vec![];
+    for (prog, args) in TOOLS {
+        let a: Vec<String> = args.iter().map(|x| x.replace("{}", &path)).collect();
+        match Command::new(prog).args(&a).output() {
+            Ok(o) if o.status.success() && file.exists() => return Ok(()),
+            Ok(_) => tried.push(format!("{prog}: başarısız")),
+            Err(_) => {}
+        }
+    }
+    Err(format!(
+        "ekran görüntüsü alınamadı (spectacle, grim, gnome-screenshot, scrot veya import gerekir){}",
+        if tried.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", tried.join(", "))
+        }
+    ))
+}
+
+pub fn encode_region(
+    img: &image::DynamicImage,
+    ws: (i32, i32, i32, i32),
+    region: Option<(i32, i32, i32, i32)>,
+    monitor: Option<String>,
+    max_dim: u32,
+) -> BodyResult<Shot> {
+    encode_region_with_step(img, ws, region, monitor, max_dim, 200, 200)
+}
+
+pub fn encode_region_with_step(
+    img: &image::DynamicImage,
+    ws: (i32, i32, i32, i32),
+    region: Option<(i32, i32, i32, i32)>,
+    monitor: Option<String>,
+    max_dim: u32,
+    label_step: i32,
+    cross_step: i32,
+) -> BodyResult<Shot> {
+    let cropped;
+    let (src, b) = if let Some(r) = region {
+        let sx = img.width() as f64 / ws.2.max(1) as f64;
+        let sy = img.height() as f64 / ws.3.max(1) as f64;
+        let cx = (((r.0 - ws.0) as f64 * sx).round().max(0.0) as u32)
+            .min(img.width().saturating_sub(1));
+        let cy = (((r.1 - ws.1) as f64 * sy).round().max(0.0) as u32)
+            .min(img.height().saturating_sub(1));
+        let cw = ((r.2 as f64 * sx).round().max(1.0) as u32).min(img.width() - cx);
+        let ch = ((r.3 as f64 * sy).round().max(1.0) as u32).min(img.height() - cy);
+        cropped = img.crop_imm(cx, cy, cw, ch);
+        (&cropped, r)
+    } else {
+        (img, ws)
+    };
+    let (w, h) = (src.width(), src.height());
+    let long = w.max(h);
+    let resized;
+    let out_img = if long > max_dim {
+        resized = src.resize(max_dim, max_dim, FilterType::Triangle);
+        &resized
+    } else {
+        src
+    };
+    let mut rgb = out_img.to_rgb8();
+    let scale = b.2 as f64 / rgb.width().max(1) as f64;
+    draw_ruler(&mut rgb, (b.0, b.1), scale, label_step, cross_step);
+    let mut jpeg = vec![];
+    let mut enc = JpegEncoder::new_with_quality(&mut jpeg, 80);
+    enc.encode_image(&rgb).map_err(|e| e.to_string())?;
+    Ok(Shot {
+        jpeg,
+        width: rgb.width(),
+        height: rgb.height(),
+        origin: (b.0, b.1),
+        scale,
+        monitor,
+    })
+}
+
+/// Görüntünün üst ve sol kenarına yüksek okunurluklu (2× glif) gerçek küresel (x, y) koordinat cetveli
+/// ve hafif kesişim ızgarası çizer. Model çarpma/ölçek hesabı yapmadan hedef (x, y) koordinatını doğrudan okur.
+fn draw_ruler(
+    img: &mut image::RgbImage,
+    origin: (i32, i32),
+    scale: f64,
+    label_step: i32,
+    cross_step: i32,
+) {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    if w < 120 || h < 120 || scale <= 0.0 || label_step <= 0 || cross_step <= 0 {
+        return;
+    }
+    let max_gx = origin.0 + (w as f64 * scale) as i32;
+    let max_gy = origin.1 + (h as f64 * scale) as i32;
+    let first_x = ((origin.0 + label_step - 1).div_euclid(label_step)) * label_step;
+    let first_y = ((origin.1 + label_step - 1).div_euclid(label_step)) * label_step;
+    let first_cx = ((origin.0 + cross_step - 1).div_euclid(cross_step)) * cross_step;
+    let first_cy = ((origin.1 + cross_step - 1).div_euclid(cross_step)) * cross_step;
+
+    let blend = |img: &mut image::RgbImage, x: i32, y: i32, col: [u8; 3], alpha: f32| {
+        if x < 0 || y < 0 || x >= img.width() as i32 || y >= img.height() as i32 {
+            return;
+        }
+        let p = img.get_pixel_mut(x as u32, y as u32);
+        for c in 0..3 {
+            p.0[c] = (p.0[c] as f32 * (1.0 - alpha) + col[c] as f32 * alpha) as u8;
+        }
+    };
+
+    // İnce yarı saydam ızgara çizgileri: model yatay/dikey hizalamayı 10 px hata olmadan okur.
+    let mut gx = first_x;
+    while gx < max_gx {
+        let px = ((gx - origin.0) as f64 / scale).round() as i32;
+        if px > 54 && px < w - 24 {
+            for py in (18..h).step_by(4) {
+                blend(img, px, py, [110, 231, 198], 0.14);
+            }
+            for dy in 0..10 {
+                blend(img, px, dy, [110, 231, 198], 0.9);
+            }
+            draw_label(img, px - 18, 2, &gx.to_string(), 2);
+        }
+        gx += label_step;
+    }
+    let mut gy = first_y;
+    while gy < max_gy {
+        let py = ((gy - origin.1) as f64 / scale).round() as i32;
+        if py > 24 && py < h - 18 {
+            for px in (50..w).step_by(4) {
+                blend(img, px, py, [110, 231, 198], 0.14);
+            }
+            for dx in 0..10 {
+                blend(img, dx, py, [110, 231, 198], 0.9);
+            }
+            draw_label(img, 3, py - 8, &gy.to_string(), 2);
+        }
+        gy += label_step;
+    }
+    // Kesişim artıları (+):
+    let mut gy = first_cy;
+    while gy < max_gy {
+        let py = ((gy - origin.1) as f64 / scale).round() as i32;
+        let mut gx = first_cx;
+        while gx < max_gx {
+            let px = ((gx - origin.0) as f64 / scale).round() as i32;
+            if px > 54 && py > 24 && px < w - 10 && py < h - 10 {
+                for d in -5..=5 {
+                    blend(img, px + d, py, [110, 231, 198], 0.45);
+                    blend(img, px, py + d, [110, 231, 198], 0.45);
+                }
+            }
+            gx += cross_step;
+        }
+        gy += cross_step;
+    }
+}
+
+/// 4×6 piksel rakam glifleri (dış font bağımlılığı yok, <0.2 ms).
+fn glyph(c: char) -> [u8; 6] {
+    match c {
+        '0' => [0b0110, 0b1001, 0b1001, 0b1001, 0b1001, 0b0110],
+        '1' => [0b0010, 0b0110, 0b0010, 0b0010, 0b0010, 0b0111],
+        '2' => [0b0110, 0b1001, 0b0010, 0b0100, 0b1000, 0b1111],
+        '3' => [0b1110, 0b0001, 0b0110, 0b0001, 0b0001, 0b1110],
+        '4' => [0b1001, 0b1001, 0b1111, 0b0001, 0b0001, 0b0001],
+        '5' => [0b1111, 0b1000, 0b1110, 0b0001, 0b0001, 0b1110],
+        '6' => [0b0111, 0b1000, 0b1110, 0b1001, 0b1001, 0b0110],
+        '7' => [0b1111, 0b0001, 0b0010, 0b0100, 0b0100, 0b0100],
+        '8' => [0b0110, 0b1001, 0b0110, 0b1001, 0b1001, 0b0110],
+        '9' => [0b0110, 0b1001, 0b0111, 0b0001, 0b0001, 0b1110],
+        '-' => [0b0000, 0b0000, 0b1111, 0b0000, 0b0000, 0b0000],
+        _ => [0; 6],
+    }
+}
+
+fn draw_label(img: &mut image::RgbImage, x0: i32, y0: i32, text: &str, mag: i32) {
+    let mag = mag.max(1);
+    let chars: Vec<char> = text.chars().collect();
+    let pad = 2 * mag;
+    let bw = (chars.len() as i32) * (5 * mag) + pad * 2 - mag;
+    let bh = 6 * mag + pad * 2;
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let x0 = x0.clamp(1, (w - bw - 1).max(1));
+    let y0 = y0.clamp(1, (h - bh - 1).max(1));
+    // Yarı saydam koyu arka plan kutusu: açık ve koyu temada her zaman net okunur.
+    for dy in 0..bh {
+        for dx in 0..bw {
+            let p = img.get_pixel_mut((x0 + dx) as u32, (y0 + dy) as u32);
+            for ch in &mut p.0 {
+                *ch = (*ch as f32 * 0.16) as u8;
+            }
+        }
+    }
+    for (ci, ch) in chars.iter().enumerate() {
+        let g = glyph(*ch);
+        for (ry, row) in g.iter().enumerate() {
+            for rx in 0..4 {
+                if (row >> (3 - rx)) & 1 != 0 {
+                    for sy in 0..mag {
+                        for sx in 0..mag {
+                            let px = x0 + pad + (ci as i32) * (5 * mag) + rx * mag + sx;
+                            let py = y0 + pad + (ry as i32) * mag + sy;
+                            if px >= 0 && py >= 0 && px < w && py < h {
+                                img.put_pixel(px as u32, py as u32, image::Rgb([238, 255, 248]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arka_renk_panelin_yanlarindan_ortanca() {
+        let mut img = image::RgbImage::from_pixel(1920, 1080, image::Rgb([120, 118, 125]));
+        for x in 730..1190 {
+            for y in 0..40 {
+                img.put_pixel(x, y, image::Rgb([0, 0, 0]));
+            }
+        }
+        for x in 600..620 {
+            img.put_pixel(x, 10, image::Rgb([255, 255, 255]));
+        }
+        assert_eq!(
+            median_strip(&img, (0, 0, 1920, 1080), (0, 0), 230, (4, 20)),
+            Some([120, 118, 125])
+        );
+        assert_eq!(
+            median_strip(&img, (5000, 0, 1920, 1080), (0, 0), 230, (4, 20)),
+            None
+        );
+    }
+
+    #[test]
+    fn ham_kwin_pikselleri_cevrilir() {
+        let buf = [1, 2, 3, 255, 4, 5, 6, 255, 0, 0, 0, 0];
+        assert_eq!(
+            raw_to_rgb(&buf, 2, 1, 12, 5).unwrap().into_raw(),
+            vec![3, 2, 1, 6, 5, 4]
+        );
+        assert_eq!(
+            raw_to_rgb(&buf, 2, 1, 12, 17).unwrap().into_raw(),
+            vec![1, 2, 3, 4, 5, 6]
+        );
+        assert!(raw_to_rgb(&buf[..4], 2, 1, 12, 5).is_err(), "kısa veri");
+        assert!(raw_to_rgb(&buf, 2, 1, 12, 99).is_err(), "bilinmeyen biçim");
+    }
+
+    #[test]
+    fn buyuk_goruntu_kuculur_ve_monitore_kirpilir() {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            3000,
+            1920,
+            image::Rgb([10, 20, 30]),
+        ));
+        let full = encode_region(&img, (0, 0, 3000, 1920), None, None, MAX).unwrap();
+        assert_eq!(full.width, 1280);
+        assert!((full.scale - 3000.0 / 1280.0).abs() < 1e-9);
+        assert_eq!(&full.jpeg[..2], &[0xFF, 0xD8]);
+
+        // Sağ monitör DP-2 (1080, 0, 1920x1080): kırpılınca yüksek çözünürlük ve doğru origin!
+        let dp2 = encode_region(
+            &img,
+            (0, 0, 3000, 1920),
+            Some((1080, 0, 1920, 1080)),
+            Some("DP-2".into()),
+            MAX,
+        )
+        .unwrap();
+        assert_eq!(dp2.origin, (1080, 0));
+        assert_eq!(dp2.width, 1280);
+        assert_eq!(dp2.height, 720);
+        assert!((dp2.scale - 1920.0 / 1280.0).abs() < 1e-9);
+        assert_eq!(dp2.monitor.as_deref(), Some("DP-2"));
+    }
+}

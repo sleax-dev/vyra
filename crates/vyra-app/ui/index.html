@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Vyra</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="win" class="shell">
+  <aside id="rail" data-i18n-aria="rail.aria" aria-label="Setup steps">
+    <div class="brand">
+      <svg class="vmark" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+        <rect class="lbox" x="4" y="4" width="120" height="120" rx="28" stroke-width="2"/>
+        <path class="wing-a" d="M23 30 H35.5 L64 87 L92.5 30 H105 L69.5 101 H58.5 L23 30 Z"/>
+        <path class="wing-b" d="M44.5 30 H55 L64 48 L73 30 H83.5 L68.5 60 H59.5 L44.5 30 Z"/>
+      </svg>
+      <span class="bname">Vyra</span>
+      <span class="bver">0.1</span>
+    </div>
+
+    <ol id="stepper" class="stepper-nav">
+      <li><button type="button" data-jump="0" aria-current="step"><span class="snum">1</span><span data-i18n="rail.step0">Welcome</span></button></li>
+      <li><button type="button" data-jump="1"><span class="snum">2</span><span data-i18n="rail.step1">AI provider</span></button></li>
+      <li><button type="button" data-jump="2"><span class="snum">3</span><span data-i18n="rail.step2">Models</span></button></li>
+      <li><button type="button" data-jump="3"><span class="snum">4</span><span data-i18n="rail.step3">Projects</span></button></li>
+      <li><button type="button" data-jump="4"><span class="snum">5</span><span data-i18n="rail.step4">Permissions</span></button></li>
+      <li><button type="button" data-jump="5"><span class="snum">6</span><span data-i18n="rail.step5">Voice</span></button></li>
+      <li><button type="button" data-jump="6"><span class="snum">7</span><span data-i18n="rail.step6">Launch</span></button></li>
+    </ol>
+
+    <div class="rail-foot">
+      <div class="rail-row">
+        <span class="rail-lab" data-i18n="rail.appearance">Theme</span>
+        <div class="pill-toggle" role="radiogroup" data-i18n-aria="rail.appearance">
+          <button type="button" data-theme-btn="dark" role="radio" aria-checked="true" data-i18n="theme.dark">Dark</button>
+          <button type="button" data-theme-btn="light" role="radio" aria-checked="false" data-i18n="theme.light">Light</button>
+        </div>
+      </div>
+      <div class="rail-row">
+        <span class="rail-lab" data-i18n="rail.lang">Language</span>
+        <div class="pill-toggle" role="radiogroup" data-i18n-aria="rail.lang">
+          <button type="button" data-lang-btn="en" role="radio" aria-checked="true">EN</button>
+          <button type="button" data-lang-btn="tr" role="radio" aria-checked="false">TR</button>
+        </div>
+      </div>
+      <div class="rail-row">
+        <span class="rail-lab" data-i18n="rail.theme">Accent</span>
+        <div class="swatches" role="radiogroup" data-i18n-aria="rail.theme">
+          <button type="button" class="swatch" data-accent="mono" role="radio" aria-checked="true" title="Graphite" style="--c:#F4F4F6"></button>
+          <button type="button" class="swatch" data-accent="cobalt" role="radio" aria-checked="false" title="Cobalt" style="--c:#2563EB"></button>
+          <button type="button" class="swatch" data-accent="violet" role="radio" aria-checked="false" title="Violet" style="--c:#7C3AED"></button>
+          <button type="button" class="swatch" data-accent="teal" role="radio" aria-checked="false" title="Teal" style="--c:#2DD4BF"></button>
+          <button type="button" class="swatch" data-accent="rose" role="radio" aria-checked="false" title="Rose" style="--c:#E11D48"></button>
+          <button type="button" class="swatch" data-accent="amber" role="radio" aria-checked="false" title="Amber" style="--c:#F59E0B"></button>
+        </div>
+      </div>
+      <p class="rail-note" data-i18n="rail.note">Local voice. Open source.</p>
+    </div>
+  </aside>
+
+  <div id="main-col">
+    <main id="stage">
+
+      <section class="step welcome" data-step="0">
+        <div class="welcome-head">
+          <svg id="logo" viewBox="0 0 128 128" fill="none" aria-hidden="true">
+            <rect class="lbox" x="4" y="4" width="120" height="120" rx="28" stroke-width="2"/>
+            <path class="wing-a" d="M23 30 H35.5 L64 87 L92.5 30 H105 L69.5 101 H58.5 L23 30 Z"/>
+            <path class="wing-b" d="M44.5 30 H55 L64 48 L73 30 H83.5 L68.5 60 H59.5 L44.5 30 Z"/>
+          </svg>
+          <div>
+            <h1 class="word" data-i18n="welcome.title">Control your computer by voice.</h1>
+            <p class="sub" data-i18n="welcome.sub">A desktop assistant that connects to your own AI account and keeps speech recognition local.</p>
+          </div>
+        </div>
+
+        <ul class="cap-list">
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+            <div><b data-i18n="welcome.cap1.t">Local speech recognition</b><span data-i18n="welcome.cap1.d">Whisper runs on your machine in 100 languages. Audio never leaves your computer.</span></div>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+            <div><b data-i18n="welcome.cap2.t">Automatic setup</b><span data-i18n="welcome.cap2.d">Vyra detects your apps, monitors, and browser on first launch.</span></div>
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l7.5 17 2.5-6.5L20.5 12 4 4z"/></svg>
+            <div><b data-i18n="welcome.cap3.t">Live cursor and instant handoff</b><span data-i18n="welcome.cap3.d">See every move and click as it happens. Touch your mouse to take back control.</span></div>
+          </li>
+        </ul>
+
+        <div class="welcome-actions">
+          <button type="button" class="primary" data-next data-i18n="welcome.start">Start setup</button>
+          <span class="est" data-i18n="welcome.est">Takes about a minute</span>
+        </div>
+      </section>
+
+      <section class="step" data-step="1">
+        <header>
+          <h2 data-i18n="ai.title">Choose an AI provider</h2>
+          <p data-i18n="ai.sub">Pick an installed tool, or click any missing one to install it. Your account stays in its own app.</p>
+        </header>
+        <div id="clients" class="grid"></div>
+        <div id="clientAssist" class="assist-card" hidden></div>
+        <div id="clientLinks" class="client-links" hidden></div>
+        <p id="clientNote" class="hint"></p>
+      </section>
+
+      <section class="step" data-step="2">
+        <header>
+          <h2 data-i18n="models.title">Model tiers</h2>
+          <p data-i18n="models.sub">Simple actions run on the light model to stay fast and save usage limits. Harder multi-step tasks step up for one turn.</p>
+        </header>
+        <div id="tiers" class="list"></div>
+        <div class="seg" id="routing" role="radiogroup">
+          <button type="button" data-v="auto" role="radio"><span data-i18n="models.auto">Automatic</span><small data-i18n="models.autoSub">Fast model by default, steps up when needed (recommended)</small></button>
+          <button type="button" data-v="manual" role="radio"><span data-i18n="models.manual">Manual</span><small data-i18n="models.manualSub">Always use the selected tier</small></button>
+        </div>
+        <div class="row card-row" id="autoRow"><span data-i18n="models.maxConsults">Max escalations per session</span><div class="stepper"><button type="button" id="cm" aria-label="-">−</button><b id="cn">8</b><button type="button" id="cp" aria-label="+">+</button></div></div>
+        <div class="row card-row" id="manualRow" hidden><span data-i18n="models.activeTier">Active tier</span><select id="manualTier"><option value="light" data-i18n="models.light">Light</option><option value="medium" data-i18n="models.medium">Medium</option><option value="heavy" data-i18n="models.heavy">Heavy</option></select></div>
+      </section>
+
+      <section class="step" data-step="3">
+        <header>
+          <h2 data-i18n="proj.title">Projects and instructions</h2>
+          <p data-i18n="proj.sub">Skip this if you do not code. Code edits only run inside folders listed here.</p>
+        </header>
+        <ul id="projects" class="list"></ul>
+        <button type="button" class="ghost add" id="addProject" data-i18n="proj.add">Add folder</button>
+        <div class="row card-row"><span><span data-i18n="proj.cmds">Allow shell commands in projects</span><small data-i18n="proj.cmdsSub">Lets the agent run tests or git. When off, it only reads and edits files.</small></span><button type="button" class="switch" id="cmds" role="switch" aria-checked="false" data-i18n-aria="proj.cmds"><i></i></button></div>
+        <label class="field"><span data-i18n="proj.instr">Custom instructions</span><textarea id="instr" rows="2" data-i18n-placeholder="proj.instrPh" placeholder="Example: Keep replies brief. Ask before deleting files."></textarea></label>
+      </section>
+
+      <section class="step" data-step="4">
+        <header>
+          <h2 data-i18n="perms.title">System permissions</h2>
+          <p data-i18n="perms.sub">Permissions needed to see your screen and move the pointer. Nothing changes without your approval.</p>
+        </header>
+        <ul id="perms" class="list"></ul>
+      </section>
+
+      <section class="step" data-step="5">
+        <header>
+          <h2 data-i18n="voice.title">Voice and speech model</h2>
+          <p data-i18n="voice.sub">Speech runs locally with Whisper. Use Large v3 Turbo if you have a GPU, or Small on standard laptops.</p>
+        </header>
+        <div class="two">
+          <label class="field"><span data-i18n="voice.lang">Speech language</span><select id="lang"><option value="" data-i18n="voice.langAuto">Auto-detect</option></select></label>
+          <label class="field"><span data-i18n="voice.mic">Microphone</span><select id="mic"></select></label>
+        </div>
+        <div id="models" class="grid one"></div>
+        <p id="modelNote" class="hint"></p>
+      </section>
+
+      <section class="step done" data-step="6">
+        <header>
+          <h2 data-i18n="done.title">Ready to start</h2>
+          <p id="summary"></p>
+        </header>
+        <div id="pcScanBadge" class="scan-row" hidden>
+          <span class="scan-dot" aria-hidden="true"></span>
+          <span id="pcScanText" data-i18n="done.scanning">Scanning your computer...</span>
+        </div>
+        <div class="launch-opts">
+          <div class="row card-row">
+            <span><span data-i18n="screen.autostart">Start at login</span><small data-i18n="screen.autostartSub">Launch quietly in the background on boot (Linux, macOS, Windows)</small></span>
+            <button type="button" class="switch" id="wizAutostart" role="switch" aria-checked="true" data-i18n-aria="screen.autostart"><i></i></button>
+          </div>
+          <div class="row card-row">
+            <span><span data-i18n="screen.cursorFx">Live cursor trail and touch handoff</span><small data-i18n="screen.cursorFxSub">Shows a clean trail and Vyra tag while acting. Touch your mouse to stop.</small></span>
+            <button type="button" class="switch" id="wizCursorFx" role="switch" aria-checked="true" data-i18n-aria="screen.cursorFx"><i></i></button>
+          </div>
+          <div class="row card-row">
+            <span><span data-i18n="voice.always">Always listen</span><small id="wizAlwaysSub" data-i18n="voice.alwaysSub">Starts listening on launch and wakes only on "Hey Vyra"</small></span>
+            <button type="button" class="switch" id="wizAlways" role="switch" aria-checked="true" data-i18n-aria="voice.always"><i></i></button>
+          </div>
+        </div>
+        <div class="done-actions">
+          <button type="button" class="primary" id="finish"><span data-i18n="done.launch">Launch Vyra</span></button>
+          <button type="button" class="ghost" id="doneBack" data-i18n="nav.doneBack">Go back</button>
+        </div>
+        <p id="finishNote" class="hint"></p>
+      </section>
+
+    </main>
+
+    <footer id="nav">
+      <button type="button" class="ghost" id="back" data-i18n="nav.back">Back</button>
+      <button type="button" class="primary" id="next" data-i18n="nav.next">Continue</button>
+    </footer>
+  </div>
+</div>
+<script src="i18n.js"></script>
+<script src="theme.js"></script>
+<script src="app.js"></script>
+</body></html>

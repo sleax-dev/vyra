@@ -1,0 +1,9 @@
+[package]
+name = "vyra-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"

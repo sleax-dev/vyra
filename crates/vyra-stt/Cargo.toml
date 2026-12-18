@@ -1,0 +1,22 @@
+[package]
+name = "vyra-stt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+vyra-core = { path = "../vyra-core" }
+whisper-rs = "0.16.0"
+# Yalnız `gpu` için: whisper-rs'in vulkan özelliği hazır tanımlarla derlenmiyor (0.16), alt pakette açmak yetiyor.
+whisper-rs-sys = { version = "0.15", optional = true }
+
+[features]
+# Ekran kartında tanıma (Vulkan: NVIDIA/AMD/Intel, Linux ve Windows). Derlemede Vulkan başlıkları ve glslc gerekir.
+gpu = ["dep:whisper-rs-sys", "whisper-rs-sys/vulkan"]
+
+[dev-dependencies]
+vyra-core = { path = "../vyra-core" }
+hound = "3.5.1"
+vyra-setup = { path = "../vyra-setup" }
+vyra-audio = { path = "../vyra-audio" }
