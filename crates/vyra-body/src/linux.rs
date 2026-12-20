@@ -6,6 +6,7 @@ use evdev::{
 };
 use std::{sync::Mutex, thread::sleep, time::Duration};
 use vyra_core::body::{parse_combo, Body, BodyResult, Button, Dir, Monitor, Node, Shot, Target};
+use vyra_core::LockExt;
 use xkbcommon::xkb;
 
 const ABS_MAX: i32 = 65535;
@@ -97,7 +98,7 @@ impl LinuxBody {
     }
 
     fn current_bounds(&self) -> Bounds {
-        let mut g = self.bounds.lock().unwrap();
+        let mut g = self.bounds.lock_safe();
         if g.0.elapsed() >= Duration::from_secs(2) {
             if let Ok(b) = screen_bounds() {
                 *g = (std::time::Instant::now(), b);
@@ -110,7 +111,7 @@ impl LinuxBody {
 
     fn press(&self, codes: &[KeyCode], mods: &[KeyCode]) -> BodyResult<()> {
         let prof = speed_profile();
-        let mut d = self.kbd.lock().unwrap();
+        let mut d = self.kbd.lock_safe();
         for m in mods {
             io(d.emit(&[*KeyEvent::new(*m, 1)]))?;
         }
@@ -137,12 +138,12 @@ impl LinuxBody {
             ((x - bx).clamp(0, bw - 1) as i64 * ABS_MAX as i64 / (bw - 1).max(1) as i64) as i32;
         let ay =
             ((y - by).clamp(0, bh - 1) as i64 * ABS_MAX as i64 / (bh - 1).max(1) as i64) as i32;
-        let mut d = self.ptr.lock().unwrap();
+        let mut d = self.ptr.lock_safe();
         io(d.emit(&[
             *AbsoluteAxisEvent::new(AbsoluteAxisCode::ABS_X, ax),
             *AbsoluteAxisEvent::new(AbsoluteAxisCode::ABS_Y, ay),
         ]))?;
-        *self.last_pos.lock().unwrap() = Some((x, y));
+        *self.last_pos.lock_safe() = Some((x, y));
         Ok(())
     }
 
@@ -154,8 +155,7 @@ impl LinuxBody {
         let fx = vyra_core::cursor_fx::enabled();
         let prof = speed_profile();
         let t0 = vyra_core::cursor_fx::mark_action_start();
-        let prev =
-            vyra_core::cursor_fx::read_cursor_pos().or_else(|| *self.last_pos.lock().unwrap());
+        let prev = vyra_core::cursor_fx::read_cursor_pos().or_else(|| *self.last_pos.lock_safe());
 
         if fx {
             let start = prev.unwrap_or_else(|| {
@@ -219,7 +219,7 @@ impl LinuxBody {
 
     fn button(&self, b: KeyCode) -> BodyResult<()> {
         let hold = speed_profile().click_hold_ms;
-        let mut d = self.ptr.lock().unwrap();
+        let mut d = self.ptr.lock_safe();
         io(d.emit(&[*KeyEvent::new(b, 1)]))?;
         sleep(Duration::from_millis(hold));
         io(d.emit(&[*KeyEvent::new(b, 0)]))
@@ -260,7 +260,7 @@ impl LinuxBody {
 
     fn lookup_char(&self, ch: char) -> Option<(KeyCode, Vec<KeyCode>)> {
         let want = ch as u32;
-        let km = self.keymap.lock().unwrap();
+        let km = self.keymap.lock_safe();
         let km = &km.0;
         for kc in km.min_keycode().raw()..=km.max_keycode().raw() {
             let key = xkb::Keycode::new(kc);
@@ -304,7 +304,7 @@ struct SpeedProfile {
 /// fark, imleç süzülmesi ve karmaşık arayüzler için yerleşme payındadır (500 ms önbellekli).
 fn speed_profile() -> SpeedProfile {
     static CACHE: Mutex<Option<(std::time::Instant, SpeedProfile)>> = Mutex::new(None);
-    let mut c = CACHE.lock().unwrap();
+    let mut c = CACHE.lock_safe();
     if let Some((t, p)) = *c {
         if t.elapsed() < Duration::from_millis(500) {
             return p;
@@ -373,7 +373,7 @@ pub fn watch_double_esc(on_stop: impl Fn() + Send + Sync + 'static) {
                     if let evdev::EventSummary::Key(_, KeyCode::KEY_ESC, 1) = ev.destructure() {
                         let now = std::time::Instant::now();
                         let fire = {
-                            let mut g = last_esc.lock().unwrap();
+                            let mut g = last_esc.lock_safe();
                             let hit = g.is_some_and(|prev| {
                                 now.duration_since(prev) <= Duration::from_millis(800)
                             });
@@ -701,7 +701,7 @@ impl Body for LinuxBody {
             .map_err(|e| {
                 format!("{e} (uygulamalar erişilebilirliği açmamış olabilir: org.a11y.Status IsEnabled)")
             })?;
-        *self.centers.lock().unwrap() = centers;
+        *self.centers.lock_safe() = centers;
         Ok(nodes)
     }
 
@@ -807,7 +807,7 @@ impl Body for LinuxBody {
         self.move_to(from.0, from.1)?;
         sleep(Duration::from_millis(prof.pre_click_ms));
         {
-            let mut d = self.ptr.lock().unwrap();
+            let mut d = self.ptr.lock_safe();
             io(d.emit(&[*KeyEvent::new(KeyCode::BTN_LEFT, 1)]))?;
         }
         if fx {
@@ -833,7 +833,7 @@ impl Body for LinuxBody {
         }
         sleep(Duration::from_millis(prof.pre_click_ms));
         {
-            let mut d = self.ptr.lock().unwrap();
+            let mut d = self.ptr.lock_safe();
             io(d.emit(&[*KeyEvent::new(KeyCode::BTN_LEFT, 0)]))?;
         }
         if aborted {
@@ -881,7 +881,7 @@ impl Body for LinuxBody {
             Dir::Left => (RelativeAxisCode::REL_HWHEEL, -1),
             Dir::Right => (RelativeAxisCode::REL_HWHEEL, 1),
         };
-        let mut d = self.wheel.lock().unwrap();
+        let mut d = self.wheel.lock_safe();
         for _ in 0..amount.min(50) {
             io(d.emit(&[*RelativeAxisEvent::new(axis, v)]))?;
             sleep(Duration::from_millis(15));

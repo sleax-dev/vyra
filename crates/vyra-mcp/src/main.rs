@@ -2,6 +2,7 @@
 //! Araçlar: `listen`, `monitors`, `windows`, `focus_window`, `window_action`, `clipboard`, `snapshot`, `screenshot`,
 //! `click`, `hover`, `drag`, `type_text`, `key`, `scroll`, `open`, `media`, `system`, `memory`, `wait`, `code`, `projects`, `consult`.
 //! Söz girişi: yerel jetonlu kapı (`vyra_core::ipc`).
+use vyra_core::LockExt;
 mod code;
 use std::{sync::Arc, time::Duration};
 
@@ -51,6 +52,8 @@ struct ScreenshotArgs {
     zoom_x: Option<i32>,
     /// 1:1 zoom center Y.
     zoom_y: Option<i32>,
+    /// Previous `observation` id: if the screen is unchanged, only "unchanged" is returned (no image, saves tokens).
+    since: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -211,6 +214,7 @@ struct Vyra {
     action_lock: Arc<tokio::sync::Mutex<()>>,
     /// Aynı eylemin art arda tekrarını (flailing) keser; yalnız click/type_text/open/pencere araçları kullanır.
     repeat: Arc<std::sync::Mutex<vyra_core::guard::RepeatGuard>>,
+    progress: Arc<std::sync::Mutex<vyra_core::guard::ProgressGuard>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -545,6 +549,7 @@ struct Acting {
 const CLAIM_WAIT: Duration = Duration::from_secs(8);
 
 /// Aynı eylem art arda tekrarlandığında modele dönen mesaj.
+const PROGRESS_MSG: &str = "İLERLEME YOK: son 3 eylemden sonra ekran hiç değişmedi. Aynı yöntemi sürdürme; başka bir hedef, `snapshot` ya da farklı bir yol dene; çözemezsen kullanıcıya söyle.";
 const REPEAT_MSG: &str = "TEKRAR ENGELLENDİ: aynı eylem art arda 4 kez denendi ve sonuç vermedi. Aynı şeyi bir daha deneme; önce `snapshot`/`screenshot` ile durumu yeniden oku, farklı bir hedef ya da yöntem seç; çözemezsen kullanıcıya söyle.";
 
 /// `let _g = act!(self);`: kilitleri alır, alamazsa araçtan hata sonucu döner.
@@ -571,6 +576,7 @@ impl Vyra {
             seen: Default::default(),
             action_lock: Arc::new(tokio::sync::Mutex::new(())),
             repeat: Default::default(),
+            progress: Default::default(),
             tool_router: Self::tool_router(),
         }
     }
@@ -618,12 +624,20 @@ impl Vyra {
             .blocks(&key, std::time::Instant::now())
     }
 
+    /// Ekranı değiştirmesi beklenen bir eylem yapıldı (ilerleme koruması için).
+    fn progress_act(&self) {
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .acted();
+    }
+
     fn saw(&self) {
-        *self.seen.lock().unwrap() = vyra_core::focus::read().map(|f| f.id);
+        *self.seen.lock_safe() = vyra_core::focus::read().map(|f| f.id);
     }
 
     fn focus_ok(&self) -> Result<(), String> {
-        let seen = self.seen.lock().unwrap().clone();
+        let seen = self.seen.lock_safe().clone();
         vyra_core::focus::verdict(seen.as_deref(), vyra_core::focus::read().as_ref())
     }
 
@@ -821,7 +835,38 @@ impl Vyra {
             match self.run(move |b| b.screenshots(mon_arg.as_deref())).await {
                 Ok(shots) => {
                     self.saw();
-                    let mut blocks = Vec::with_capacity(shots.len() * 2 + 1);
+                    // Gözlem kimliği: tolerans payı olan ekran parmak izi. Aynıysa görüntü yeniden gönderilmez;
+                    // eylemlerden sonra da aynıysa model takılmıştır (ilerleme koruması).
+                    let fps: Option<Vec<u64>> = tokio::task::block_in_place(|| {
+                        shots
+                            .iter()
+                            .map(|s| vyra_body::shot::fingerprint(&s.jpeg))
+                            .collect()
+                    });
+                    let obs = fps.map(|v| {
+                        let h = v.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, f| {
+                            (h ^ f).wrapping_mul(0x0100_0000_01b3)
+                        });
+                        (format!("{h:016x}"), h)
+                    });
+                    let stuck = obs.as_ref().is_some_and(|(_, h)| {
+                        self.progress
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .observe(*h)
+                    });
+                    if let (Some((id, _)), Some(since)) = (&obs, a.since.as_deref()) {
+                        if id == since && !stuck {
+                            return Ok(text(format!("DEĞİŞMEDİ (gözlem {id}); ekran önceki görüntüyle aynı, görüntü yeniden gönderilmedi.")));
+                        }
+                    }
+                    let mut blocks = Vec::with_capacity(shots.len() * 2 + 2);
+                    if let Some((id, _)) = &obs {
+                        blocks.push(ContentBlock::text(format!("gözlem={id} (sonraki screenshot'ta since=\"{id}\" ver; değişmediyse görüntü gelmez)")));
+                    }
+                    if stuck {
+                        blocks.push(ContentBlock::text(PROGRESS_MSG));
+                    }
                     let shown: Vec<&str> =
                         shots.iter().filter_map(|s| s.monitor.as_deref()).collect();
                     let others: Vec<String> = all_ms
@@ -1005,6 +1050,7 @@ impl Vyra {
         )) {
             return Ok(fail(REPEAT_MSG));
         }
+        self.progress_act();
         let prev_focus = vyra_core::focus::read().map(|f| f.id);
         let (target, clicked_xy) = if let Some(id) = a.id {
             (Target::Id(id), None)
@@ -1083,6 +1129,7 @@ impl Vyra {
     #[tool(description = "Left-button drag between two global coordinates.")]
     async fn drag(&self, Parameters(a): Parameters<DragArgs>) -> Result<CallToolResult, McpError> {
         let _g = act!(self);
+        self.progress_act();
         Ok(
             match self
                 .run(move |b| b.drag((a.from_x, a.from_y), (a.to_x, a.to_y)))
@@ -1107,6 +1154,7 @@ impl Vyra {
         if self.repeated(format!("type:{}:{:?}", a.text, a.clear)) {
             return Ok(fail(REPEAT_MSG));
         }
+        self.progress_act();
         if let Some(want) = a.app.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(cur) = vyra_core::focus::read() {
                 if !focus_matches_app(want, &cur) {
@@ -1177,6 +1225,7 @@ impl Vyra {
         if let Err(e) = self.focus_ok() {
             return Ok(fail(e));
         }
+        self.progress_act();
         let combo_low = a.combo.to_lowercase();
         let may_switch_tab = combo_low.contains("tab")
             || combo_low == "ctrl+w"

@@ -17,6 +17,7 @@ use tokio::{
     process::{Child, Command},
     sync::{mpsc, oneshot},
 };
+use vyra_core::LockExt;
 
 type Waiters = Arc<Mutex<VecDeque<oneshot::Sender<Result<String, String>>>>>;
 
@@ -130,7 +131,7 @@ impl ClaudeStream {
                 }
             }
             a.store(false, Ordering::SeqCst);
-            for s in w.lock().unwrap().drain(..) {
+            for s in w.lock_safe().drain(..) {
                 let _ = s.send(Err("Claude Code kapandı".into()));
             }
         });
@@ -156,7 +157,7 @@ impl ClaudeStream {
             return Err(anyhow!("Claude Code kapandı"));
         }
         let (tx, rx) = oneshot::channel();
-        self.waiters.lock().unwrap().push_back(tx);
+        self.waiters.lock_safe().push_back(tx);
         self.out.send(
             json!({"type": "user", "message": {"role": "user", "content": text}}).to_string(),
         )?;
@@ -210,7 +211,7 @@ fn handle(v: &Value, waiters: &Waiters, upd: &mpsc::UnboundedSender<Update>) {
                     .unwrap_or("Claude Code hata verdi")
                     .to_string()),
             };
-            if let Some(w) = waiters.lock().unwrap().pop_front() {
+            if let Some(w) = waiters.lock_safe().pop_front() {
                 let _ = w.send(r);
             }
         }
@@ -228,7 +229,7 @@ mod tests {
         let mut rxs = vec![];
         for _ in 0..events.iter().filter(|e| e["type"] == "result").count() {
             let (tx, rx) = oneshot::channel();
-            w.lock().unwrap().push_back(tx);
+            w.lock_safe().push_back(tx);
             rxs.push(rx);
         }
         let (tx, mut urx) = mpsc::unbounded_channel();

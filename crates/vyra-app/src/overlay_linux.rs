@@ -15,6 +15,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
+use vyra_core::LockExt;
 use wayland_client::{
     backend::{Backend, ObjectId},
     globals::{registry_queue_init, GlobalListContents},
@@ -47,15 +48,15 @@ static PENDING_MON: Mutex<Option<Rect>> = Mutex::new(None);
 pub fn set_screen_areas(json: &str) {
     if let Ok(v) = serde_json::from_str::<Vec<ScreenArea>>(json) {
         if !v.is_empty() {
-            *SCREEN_AREAS.lock().unwrap() = v;
+            *SCREEN_AREAS.lock_safe() = v;
         }
     }
 }
 
 /// KWin'in `Vyra Overlay` penceresini yerleştirdiği gerçek (x, y) başlangıcını kaydeder.
 pub fn set_actual_origin(x: i32, y: i32) {
-    if let Some(mon) = *PENDING_MON.lock().unwrap() {
-        *ACTUAL_ORIGIN.lock().unwrap() = Some((mon, (x, y)));
+    if let Some(mon) = *PENDING_MON.lock_safe() {
+        *ACTUAL_ORIGIN.lock_safe() = Some((mon, (x, y)));
     }
 }
 
@@ -84,7 +85,7 @@ struct ModeTiming {
 
 fn mode_timing() -> ModeTiming {
     static CACHE: Mutex<Option<(Instant, ModeTiming)>> = Mutex::new(None);
-    let mut g = CACHE.lock().unwrap();
+    let mut g = CACHE.lock_safe();
     if let Some((t, m)) = *g {
         if t.elapsed() < Duration::from_millis(300) {
             return m;
@@ -198,7 +199,7 @@ fn apply_wayland_empty_input(gdkw: &gdk::Window) {
     if surf.is_null() || disp.is_null() {
         return;
     }
-    let mut guard = WL_HELPER.lock().unwrap();
+    let mut guard = WL_HELPER.lock_safe();
     let need_init = guard.as_ref().is_none_or(|h| h.disp != disp as usize);
     if need_init {
         let conn =
@@ -638,7 +639,7 @@ pub fn push_event(mon: Rect, gx: i32, gy: i32, kind: u8, btn: Option<String>) {
         let now = Instant::now();
         let placed = placement_for(mon);
         if !st.visible || st.mon != Some(mon) {
-            *PENDING_MON.lock().unwrap() = Some(mon);
+            *PENDING_MON.lock_safe() = Some(mon);
             st.mon = Some(mon);
             st.placed = placed;
             st.trail.clear();
@@ -742,7 +743,7 @@ pub fn push_event(mon: Rect, gx: i32, gy: i32, kind: u8, btn: Option<String>) {
                 if delay > 0 {
                     std::thread::sleep(Duration::from_millis(delay));
                 }
-                let matched = ACTUAL_ORIGIN.lock().unwrap().is_some_and(|(m, (ox, oy))| {
+                let matched = ACTUAL_ORIGIN.lock_safe().is_some_and(|(m, (ox, oy))| {
                     m == mon && (ox - px).abs() <= 4 && (oy - py).abs() <= 48
                 });
                 if delay > 0 && matched {

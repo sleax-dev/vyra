@@ -1,3 +1,4 @@
+use vyra_core::LockExt;
 #[cfg(target_os = "linux")]
 mod blur;
 mod confirm_card;
@@ -67,7 +68,7 @@ pub struct App {
 
 impl App {
     pub fn push_note(&self, note: String) {
-        self.notes.lock().unwrap().push(note);
+        self.notes.lock_safe().push(note);
     }
 }
 
@@ -107,7 +108,7 @@ fn local(text: &str, busy: bool, allow_followup_media: bool) -> Option<String> {
 
 /// Ajan şu an bir işin ortasında mı.
 pub fn is_busy(app: &tauri::AppHandle) -> bool {
-    app.state::<App>().turn.lock().unwrap().running
+    app.state::<App>().turn.lock_safe().running
 }
 
 /// `is_busy` uygulama tutamağı olmadan (ses iş parçacığı için).
@@ -882,7 +883,7 @@ async fn connect(
         )
         .await
         .map_err(|e| e.to_string())?;
-        *st.preamble.lock().unwrap() = None;
+        *st.preamble.lock_safe() = None;
         (Agent::Claude(cs), rx)
     } else {
         let (b, rx) = Bridge::start(c.acp, &wd, &mcp)
@@ -891,20 +892,20 @@ async fn connect(
         if let Some(m) = control.filter(|m| b.models.iter().any(|x| &x.id == m)) {
             let _ = b.set_model(&m).await;
         }
-        *st.preamble.lock().unwrap() = Some(system_prompt(&s));
+        *st.preamble.lock_safe() = Some(system_prompt(&s));
         (Agent::Acp(b), rx)
     };
-    *st.agent.lock().unwrap() = Some(Arc::new(agent));
+    *st.agent.lock_safe() = Some(Arc::new(agent));
     st.session_turns
         .store(0, std::sync::atomic::Ordering::Relaxed);
-    *st.last_turn.lock().unwrap() = None;
+    *st.last_turn.lock_safe() = None;
     st.elevated_model
         .store(false, std::sync::atomic::Ordering::Relaxed);
     let a = app.clone();
     // ACP metni parça parça (delta) gelir, Claude'da her blok tamdır. Araç çağrısı yeni bir yanıt başlatır.
     let chunks = c.delivery != Delivery::Stream;
     let last = Arc::new(Mutex::new(String::new()));
-    *LAST_TEXT.lock().unwrap() = last.clone();
+    *LAST_TEXT.lock_safe() = last.clone();
     tauri::async_runtime::spawn(async move {
         let mut fresh = true;
         while let Some(u) = rx.recv().await {
@@ -918,7 +919,7 @@ async fn connect(
                     (tool_label(&t), None)
                 }
                 Update::Text(t) => {
-                    let mut l = last.lock().unwrap();
+                    let mut l = last.lock_safe();
                     add_text(&mut l, t, chunks && !fresh);
                     fresh = false;
                     // Devam penceresinde Discord sohbeti eleniyorsa paneli hiç oynatma.
@@ -1227,7 +1228,7 @@ pub async fn dispatch_voice(
         return Ok(());
     }
     // Hızlı yol: ajan boşsa "Durdur" gibi medya komutları da yerelde çalışır; iş sürerken yalnız kesme değilse yerelde dene.
-    let busy = st.turn.lock().unwrap().running;
+    let busy = st.turn.lock_safe().running;
     if !busy || interrupt(&text).is_none() {
         let t = text.clone();
         let allow_followup = !uncertain || voice::is_engaged();
@@ -1256,8 +1257,7 @@ pub async fn dispatch_voice(
         .is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(15 * 60));
     let should_rotate =
         !busy && !uncertain && !voice::is_engaged() && (cur_turns >= 14 || stale_idle);
-    let need_reconnect =
-        should_rotate || st.agent.lock().unwrap().as_ref().is_none_or(|a| !a.alive());
+    let need_reconnect = should_rotate || st.agent.lock_safe().as_ref().is_none_or(|a| !a.alive());
     if need_reconnect {
         if let Some(cid) = Settings::load().client {
             let lbl = if should_rotate {
@@ -1269,7 +1269,7 @@ pub async fn dispatch_voice(
             connect(cid, app.clone(), app.state::<App>()).await?;
         }
     }
-    let agent = st.agent.lock().unwrap().clone().ok_or("ajan bağlı değil")?;
+    let agent = st.agent.lock_safe().clone().ok_or("ajan bağlı değil")?;
     // Otomatik kipte akıllı yönlendirme: kullanıcı hatayı düzeltiyorsa VEYA karmaşık çok adımlı görev veriyorsa
     // YALNIZ bu turda orta kademeye (ör. Sonnet) çıkıp kusursuz çöz, sonraki basit komutta hemen hafif kademeye (Haiku) dön.
     {
@@ -1303,7 +1303,7 @@ pub async fn dispatch_voice(
     }
     let turn = st.turn.clone();
     {
-        let mut t = turn.lock().unwrap();
+        let mut t = turn.lock_safe();
         if t.running {
             let cut = interrupt(&text);
             if cut.is_some() {
@@ -1329,7 +1329,7 @@ pub async fn dispatch_voice(
         t.running = true;
     }
     let mut asked = text.clone();
-    let notes = std::mem::take(&mut *st.notes.lock().unwrap());
+    let notes = std::mem::take(&mut *st.notes.lock_safe());
     let ctx = context_header();
     let guard = if uncertain { "[Devam]\n" } else { "" };
     let text = if notes.is_empty() {
@@ -1340,11 +1340,11 @@ pub async fn dispatch_voice(
             notes.join("; ")
         )
     };
-    let text = match st.preamble.lock().unwrap().take() {
+    let text = match st.preamble.lock_safe().take() {
         Some(p) => format!("[Oturum talimatı] {p}\n\n[Kullanıcı] {text}"),
         None => text,
     };
-    let last = LAST_TEXT.lock().unwrap().clone();
+    let last = LAST_TEXT.lock_safe().clone();
     // Belirsiz devam sözünde paneli "Düşünüyor" ile zıplatma; yalnız kesin komut/soruda göster.
     if !uncertain {
         let _ = app.emit(
@@ -1357,11 +1357,11 @@ pub async fn dispatch_voice(
         let mut text = text;
         let mut cur_uncertain = uncertain;
         loop {
-            last.lock().unwrap().clear();
+            last.lock_safe().clear();
             let r = agent.prompt(&text).await;
-            let reply = last.lock().unwrap().trim().to_string();
+            let reply = last.lock_safe().trim().to_string();
             let next = {
-                let mut t = turn.lock().unwrap();
+                let mut t = turn.lock_safe();
                 if r.is_err() {
                     t.queue.clear();
                 }
@@ -1424,7 +1424,7 @@ pub async fn dispatch_voice(
                 st_done
                     .session_turns
                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                *st_done.last_turn.lock().unwrap() = Some(std::time::Instant::now());
+                *st_done.last_turn.lock_safe() = Some(std::time::Instant::now());
                 voice::engage_notify(&app, followup_duration());
             } else {
                 voice::disengage(&app);
@@ -1462,7 +1462,7 @@ async fn send_text(text: String, app: tauri::AppHandle, st: State<'_, App>) -> R
 #[tauri::command]
 async fn reset_session(app: tauri::AppHandle, st: State<'_, App>) -> Result<(), String> {
     stop_all(&app);
-    st.notes.lock().unwrap().clear();
+    st.notes.lock_safe().clear();
     let cid = Settings::load().client.ok_or("seçili yapay zekâ yok")?;
     connect(cid, app, st).await
 }
@@ -1481,8 +1481,8 @@ pub fn stop_all(app: &tauri::AppHandle) {
 pub fn stop_all_with_label(app: &tauri::AppHandle, label: &str) {
     let st = app.state::<App>();
     st.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    st.turn.lock().unwrap().queue.clear();
-    if let Some(a) = st.agent.lock().unwrap().as_ref() {
+    st.turn.lock_safe().queue.clear();
+    if let Some(a) = st.agent.lock_safe().as_ref() {
         a.cancel();
     }
     vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Done);
@@ -1505,7 +1505,7 @@ fn cursor_actively_controlled() -> bool {
 }
 
 fn cached_monitors(app: &tauri::AppHandle) -> Vec<vyra_core::body::Monitor> {
-    let mut g = FX_MONS.lock().unwrap();
+    let mut g = FX_MONS.lock_safe();
     if let Some((t, ref ms)) = *g {
         if t.elapsed() < std::time::Duration::from_secs(5) && !ms.is_empty() {
             return ms.clone();
@@ -1521,14 +1521,14 @@ fn cached_monitors(app: &tauri::AppHandle) -> Vec<vyra_core::body::Monitor> {
 /// Canlı imleç efekti üst katman penceresini boşta gizler (%0 CPU/GPU).
 #[tauri::command]
 fn overlay_hide(app: tauri::AppHandle) {
-    *LAST_FX_ACTIVITY.lock().unwrap() = None;
+    *LAST_FX_ACTIVITY.lock_safe() = None;
     #[cfg(target_os = "linux")]
     {
         let _ = app.run_on_main_thread(overlay_linux::hide_now);
     }
     #[cfg(not(target_os = "linux"))]
     {
-        *OVERLAY_MON.lock().unwrap() = None;
+        *OVERLAY_MON.lock_safe() = None;
         if let Some(w) = app.get_webview_window("overlay") {
             let _ = w.hide();
         }
@@ -1625,7 +1625,7 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
     use vyra_core::cursor_fx::FxEvent;
     match ev {
         FxEvent::Done | FxEvent::Yielded => {
-            *LAST_FX_ACTIVITY.lock().unwrap() = None;
+            *LAST_FX_ACTIVITY.lock_safe() = None;
             let yielded = matches!(ev, FxEvent::Yielded);
             #[cfg(target_os = "linux")]
             {
@@ -1657,7 +1657,7 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
             if !Settings::load().cursor_fx {
                 return;
             }
-            *LAST_FX_ACTIVITY.lock().unwrap() = Some(std::time::Instant::now());
+            *LAST_FX_ACTIVITY.lock_safe() = Some(std::time::Instant::now());
             let ms = cached_monitors(app);
             let mon = ms
                 .iter()
@@ -1685,7 +1685,7 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
                 let ly = y - mon.1;
                 let gen = OVERLAY_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
                 let need_place = {
-                    let mut cur = OVERLAY_MON.lock().unwrap();
+                    let mut cur = OVERLAY_MON.lock_safe();
                     if *cur != Some(mon) {
                         *cur = Some(mon);
                         true

@@ -13,6 +13,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use vyra_audio::vad::{Vad, VadEvent};
+use vyra_core::LockExt;
 use vyra_core::{ipc::data_dir, settings::Settings};
 use vyra_setup::{download::download, models};
 
@@ -27,7 +28,7 @@ pub fn get_settings() -> Settings {
 static QUIET_CACHE: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
 
 pub fn invalidate_cache() {
-    *QUIET_CACHE.lock().unwrap() = None;
+    *QUIET_CACHE.lock_safe() = None;
 }
 
 #[tauri::command]
@@ -37,8 +38,8 @@ pub fn set_settings(s: Settings, st: State<'_, App>, app: AppHandle) -> Result<(
     invalidate_cache();
     // Mikrofon, dil veya Whisper modeli değiştiyse ve dinleme açıksa anında yeni ayarla yeniden başlat.
     let voice_changed = prev.mic != s.mic || prev.lang != s.lang || prev.model != s.model;
-    if voice_changed && st.voice.lock().unwrap().is_some() {
-        st.voice.lock().unwrap().take();
+    if voice_changed && st.voice.lock_safe().is_some() {
+        st.voice.lock_safe().take();
         if let Err(e) = voice_start(st.clone(), app.clone()) {
             eprintln!("[vyra] ses ayarı sonrası yeniden başlatılamadı: {e}");
         }
@@ -48,7 +49,7 @@ pub fn set_settings(s: Settings, st: State<'_, App>, app: AppHandle) -> Result<(
     let next_model = s.active_control_model();
     let same_client = prev.client == s.client;
     if same_client && prev_model != next_model {
-        if let (Some(agent), Some(m)) = (st.agent.lock().unwrap().clone(), next_model) {
+        if let (Some(agent), Some(m)) = (st.agent.lock_safe().clone(), next_model) {
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = agent.set_model(&m).await {
                     eprintln!("[vyra] canlı model değişimi başarısız ({m}): {e}");
@@ -189,7 +190,7 @@ const MAX_ENGAGED_UTTER: Duration = Duration::from_secs(45);
 /// büyüme yok); odadaki ya da Discord'daki konuşma arayüzü oynatmasın. Ayar her karede okunmasın diye
 /// 1 sn önbellekli.
 fn quiet() -> bool {
-    let mut c = QUIET_CACHE.lock().unwrap();
+    let mut c = QUIET_CACHE.lock_safe();
     let always = match *c {
         Some((t, v)) if t.elapsed() < Duration::from_secs(1) => v,
         _ => {
@@ -202,13 +203,13 @@ fn quiet() -> bool {
 }
 
 pub fn engage_for(dur: Duration) {
-    *ENGAGED.lock().unwrap() = Some(Instant::now() + dur);
+    *ENGAGED.lock_safe() = Some(Instant::now() + dur);
 }
 
 /// Var olan daha uzun bir takip süresini kısaltmadan en az `dur` kadar uzatır.
 pub fn engage_extend(dur: Duration) {
     let target = Instant::now() + dur;
-    let mut g = ENGAGED.lock().unwrap();
+    let mut g = ENGAGED.lock_safe();
     *g = Some(match *g {
         Some(cur) if cur > target => cur,
         _ => target,
@@ -225,7 +226,7 @@ pub fn engage_notify(app: &AppHandle, dur: Duration) {
 }
 
 pub fn disengage(app: &AppHandle) {
-    *ENGAGED.lock().unwrap() = None;
+    *ENGAGED.lock_safe() = None;
     let _ = app.emit("followup-window", 0u64);
 }
 
@@ -234,7 +235,7 @@ pub fn is_engaged() -> bool {
 }
 
 fn engaged() -> bool {
-    ENGAGED.lock().unwrap().is_some_and(|t| Instant::now() < t)
+    ENGAGED.lock_safe().is_some_and(|t| Instant::now() < t)
 }
 
 /// Söz yalnız "Vyra, ..." ile başlıyorsa işlenmeli mi (nedeniyle). İki durum:
@@ -737,7 +738,7 @@ fn load_model(
     cache: &Arc<std::sync::Mutex<crate::LoadedModel>>,
     model: &'static models::Model,
 ) -> Result<Arc<vyra_stt::Transcriber>, String> {
-    let mut c = cache.lock().unwrap();
+    let mut c = cache.lock_safe();
     if let Some((id, t)) = c.as_ref() {
         if *id == model.id {
             return Ok(t.clone());
@@ -751,7 +752,7 @@ fn load_model(
 fn load_gate(
     cache: &Arc<std::sync::Mutex<Option<Arc<vyra_stt::SpeechGate>>>>,
 ) -> Option<Arc<vyra_stt::SpeechGate>> {
-    let mut c = cache.lock().unwrap();
+    let mut c = cache.lock_safe();
     if c.is_none() && model_path(&models::VAD).is_file() {
         match vyra_stt::SpeechGate::load(&model_path(&models::VAD)) {
             Ok(g) => *c = Some(Arc::new(g)),
@@ -1111,7 +1112,7 @@ fn assemble(
 /// Sesli oturumu açar: mikrofon açık kalır, her cümle bitince metne çevrilip ajana gider.
 #[tauri::command]
 pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
-    if st.voice.lock().unwrap().is_some() {
+    if st.voice.lock_safe().is_some() {
         return Ok(());
     }
     let settings = Settings::load();
@@ -1183,13 +1184,13 @@ pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
             {
                 // Sessiz kalan oturumu kapat; panel bunu gösterir.
                 let st = a.state::<App>();
-                st.voice.lock().unwrap().take();
+                st.voice.lock_safe().take();
                 emit_voice(&a, false, false, "idle");
                 break;
             }
         }
     });
-    *st.voice.lock().unwrap() = Some(Session {
+    *st.voice.lock_safe() = Some(Session {
         stop,
         muted,
         _listener: listener,
@@ -1202,7 +1203,7 @@ pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn voice_stop(st: State<'_, App>, app: AppHandle) {
     st.epoch.fetch_add(1, Ordering::SeqCst);
-    st.voice.lock().unwrap().take();
+    st.voice.lock_safe().take();
     disengage(&app);
     emit_voice(&app, false, false, "stop");
 }
@@ -1214,7 +1215,7 @@ pub fn voice_mute(on: bool, st: State<'_, App>, app: AppHandle) {
         st.epoch.fetch_add(1, Ordering::SeqCst);
         disengage(&app);
     }
-    if let Some(s) = st.voice.lock().unwrap().as_ref() {
+    if let Some(s) = st.voice.lock_safe().as_ref() {
         s.muted.store(on, Ordering::SeqCst);
         emit_voice(&app, true, on, "mute");
     }

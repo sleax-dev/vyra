@@ -29,7 +29,7 @@ pub struct Inbox {
 
 impl Inbox {
     pub fn push(&self, text: String) {
-        self.q.lock().unwrap().push_back(text);
+        self.q.lock_safe().push_back(text);
         self.n.notify_one(); // izin saklanır: push, bekleyenden önce gelse de kaybolmaz
     }
 
@@ -44,11 +44,24 @@ impl Inbox {
     }
 
     fn drain(&self) -> Option<String> {
-        let mut q = self.q.lock().unwrap();
+        let mut q = self.q.lock_safe();
         if q.is_empty() {
             return None;
         }
         Some(q.drain(..).collect::<Vec<_>>().join("\n"))
+    }
+}
+
+/// `Mutex::lock()` zehirlenince (başka bir iş parçacığı kilidi tutarken çöktü) çökmek yerine devam eder:
+/// ses/imleç gibi uzun yaşayan iş parçacıklarındaki düz durum (sayaç, kuyruk) bu durumda da tutarlıdır.
+pub trait LockExt<T> {
+    fn lock_safe(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockExt<T> for std::sync::Mutex<T> {
+    fn lock_safe(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 

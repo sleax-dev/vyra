@@ -7,6 +7,7 @@ use gdk_wayland_sys::{gdk_wayland_display_get_wl_display, gdk_wayland_window_get
 use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use std::sync::Mutex;
+use vyra_core::LockExt;
 use wayland_client::{
     backend::{Backend, ObjectId},
     globals::{registry_queue_init, GlobalListContents},
@@ -118,7 +119,7 @@ fn try_attach(win: &tauri::WebviewWindow) -> Result<(), String> {
     if surf.is_null() || disp.is_null() {
         return Err(NOT_YET.into());
     }
-    let mut cur = CUR.lock().unwrap();
+    let mut cur = CUR.lock_safe();
     if cur.as_ref().is_some_and(|b| b.surface == surf as usize) {
         return Ok(()); // zaten bağlı
     }
@@ -159,7 +160,7 @@ fn try_attach(win: &tauri::WebviewWindow) -> Result<(), String> {
 
 /// Panel gizlenirken çağrılır: GTK yüzeyi yok edilir, sonraki gösterimde yeni yüzeye yeniden bağlanır.
 pub fn detach() {
-    if let Some(old) = CUR.lock().unwrap().take() {
+    if let Some(old) = CUR.lock_safe().take() {
         old.effect.release();
         let _ = old.conn.flush();
     }
@@ -167,7 +168,7 @@ pub fn detach() {
 
 /// Bulanıklık bölgesini panelin biçimine ayarlar (pencere içi mantıksal piksel).
 pub fn shape(win: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, r: i32) {
-    let cur = CUR.lock().unwrap();
+    let cur = CUR.lock_safe();
     let Some(b) = cur.as_ref() else { return };
     let region = b.comp.create_region(&b.qh, ());
     for (rx, ry, rw, rh) in rounded(x, y, w, h, r, false) {

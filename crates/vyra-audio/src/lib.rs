@@ -43,7 +43,7 @@ pub fn start() -> Result<Recording> {
             let cap = MAX_SECONDS * rate as usize * ch as usize;
             let b = buf.clone();
             let push = move |it: &mut dyn Iterator<Item = f32>| {
-                let mut v = b.lock().unwrap();
+                let mut v = b.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 if v.len() < cap {
                     v.extend(it);
                 }
@@ -84,7 +84,11 @@ pub fn start() -> Result<Recording> {
                 let _ = ready_tx.send(Ok(()));
                 let _ = stop_rx.recv(); // durdurma sinyali ya da gönderici düşünce
                 drop(stream);
-                let samples = std::mem::take(&mut *buf.lock().unwrap());
+                let samples = std::mem::take(
+                    &mut *buf
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
                 Ok(Captured {
                     samples,
                     rate,

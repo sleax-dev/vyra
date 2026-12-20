@@ -6,6 +6,7 @@
 //! - Kullanıcı fiziksel faresine dokunduğunda `vyra-app` `trigger_yield()` ile `<veri>/yield_stamp` dosyasını günceller;
 //!   `vyra-body` süzülmenin her karesinde `is_yielded_since()` ile bunu kontrol edip tıklamadan önce anında durur (<16 ms).
 use crate::ipc::data_dir;
+use crate::LockExt;
 use serde::{Deserialize, Serialize};
 use std::{
     net::UdpSocket,
@@ -123,7 +124,7 @@ pub fn yielded_since(action_start_ms: u64) -> bool {
 /// `vyra-body` her imleç adımında çağırır: engelleyici olmayan UDP ile `vyra-app` katmanına yollar.
 pub fn emit(ev: &FxEvent) {
     static SOCK: Mutex<Option<(UdpSocket, Instant, Option<u16>)>> = Mutex::new(None);
-    let mut g = SOCK.lock().unwrap();
+    let mut g = SOCK.lock_safe();
     let need_port = match g.as_ref() {
         None => true,
         Some((_, t, port)) => port.is_none() || t.elapsed() >= Duration::from_secs(2),
@@ -151,7 +152,7 @@ pub fn emit(ev: &FxEvent) {
 /// Ayarlarda canlı imleç efekti açık mı (400 ms önbellekli, disk yükü yok).
 pub fn enabled() -> bool {
     static CACHE: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-    let mut g = CACHE.lock().unwrap();
+    let mut g = CACHE.lock_safe();
     if let Some((t, v)) = *g {
         if t.elapsed() < Duration::from_millis(400) {
             return v;

@@ -84,6 +84,51 @@ impl Default for RepeatGuard {
     }
 }
 
+/// Eylem yapıldı ama ekran değişmedi: art arda `limit` kez olursa model takılmıştır (DeskDive `ProgressGuard`).
+/// Parmak izi gözlemlerden gelir; saf mantık burada, test edilebilir.
+pub struct ProgressGuard {
+    limit: u32,
+    last: Option<u64>,
+    acted: bool,
+    stuck: u32,
+}
+
+impl Default for ProgressGuard {
+    fn default() -> Self {
+        Self::new(3)
+    }
+}
+
+impl ProgressGuard {
+    pub fn new(limit: u32) -> Self {
+        Self {
+            limit,
+            last: None,
+            acted: false,
+            stuck: 0,
+        }
+    }
+
+    /// Ekranı değiştirmesi beklenen bir eylem (tıklama, tuş, yazma) yapıldı.
+    pub fn acted(&mut self) {
+        self.acted = true;
+    }
+
+    /// Yeni gözlem. `true` ise art arda `limit` eylem ekranı değiştirmedi.
+    pub fn observe(&mut self, fp: u64) -> bool {
+        if self.last == Some(fp) {
+            if self.acted {
+                self.stuck += 1;
+            }
+        } else {
+            self.stuck = 0;
+        }
+        self.last = Some(fp);
+        self.acted = false;
+        self.stuck >= self.limit
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,5 +179,20 @@ mod tests {
             assert!(!g.blocks("a", t + Duration::from_millis(i * 100)));
         }
         assert!(!g.blocks("a", t + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn ilerleme_koruma_ardisik_etkisiz_eylemde_uyarir() {
+        let mut g = ProgressGuard::new(3);
+        assert!(!g.observe(1), "ilk gözlem sayılmaz");
+        for _ in 0..2 {
+            g.acted();
+            assert!(!g.observe(1));
+        }
+        g.acted();
+        assert!(g.observe(1), "3. etkisiz eylem uyarır");
+        g.acted();
+        assert!(!g.observe(2), "ekran değişince sayaç sıfırlanır");
+        assert!(!g.observe(2), "eylem yapılmadan aynı gözlem sayılmaz");
     }
 }

@@ -2,6 +2,7 @@
 //! Odak nerede olursa olsun (Vyra paneli odaktayken bile) çalışır, çünkü tuşa basmaz, oynatıcıya sistemden söyler:
 //! Linux'ta MPRIS (D-Bus), PipeWire `wpctl` (sistem sesi) ve `pactl` (uygulama/video başına ses),
 //! Windows'ta sistem medya/ses tuşları, macOS'ta AppleScript.
+use crate::LockExt;
 use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1117,14 +1118,14 @@ fn mpris(m: Media, target: Target, app: Option<&str>) -> Result<String, String> 
             for p in &playing {
                 call(p, "Pause")?;
             }
-            *LAST.lock().unwrap() = playing.first().map(|p| p.bus.clone());
+            *LAST.lock_safe() = playing.first().map(|p| p.bus.clone());
             Ok(playing
                 .first()
                 .map(|p| fmt_done(p))
                 .unwrap_or_else(|| done_text(m)))
         }
         Media::Play => {
-            let last = LAST.lock().unwrap().clone();
+            let last = LAST.lock_safe().clone();
             let chosen = last
                 .as_deref()
                 .and_then(|l| players.iter().find(|p| p.bus == l))

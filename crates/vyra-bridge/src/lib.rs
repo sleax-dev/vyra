@@ -1,5 +1,6 @@
 //! ACP köprüsü: ACP konuşan bir yapay zekâ istemcisini (örn. `opencode acp`, `gemini --acp`, `agy acp`)
 //! başlatır, oturuma Vyra'nın MCP sunucusunu verir ve söylenen metni `session/prompt` ile iter.
+use vyra_core::LockExt;
 pub mod claude;
 
 use anyhow::{anyhow, bail, Result};
@@ -103,7 +104,7 @@ impl Bridge {
                     };
                     route(msg, &pending, &out, &utx);
                 }
-                pending.lock().unwrap().clear(); // ajan kapandı: bekleyenler hata alır
+                pending.lock_safe().clear(); // ajan kapandı: bekleyenler hata alır
             });
         }
 
@@ -151,7 +152,7 @@ impl Bridge {
     async fn request(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lock_safe().insert(id, tx);
         self.out.send(
             json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string(),
         )?;
@@ -263,7 +264,7 @@ fn route(
         }
         // yanıt
         (None, Some(id)) => {
-            if let Some(tx) = id.as_u64().and_then(|i| pending.lock().unwrap().remove(&i)) {
+            if let Some(tx) = id.as_u64().and_then(|i| pending.lock_safe().remove(&i)) {
                 let _ = tx.send(msg);
             }
         }

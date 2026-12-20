@@ -7,6 +7,7 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use vyra_core::body::{parse_combo, Body, BodyResult, Button, Dir, Monitor, Node, Shot, Target};
+use vyra_core::LockExt;
 
 pub struct MacBody {
     /// Son `snapshot` öğelerinin ekran merkezleri (`id -> (cx, cy)`).
@@ -233,7 +234,7 @@ JSON.stringify(out);
         );
         let raw = jxa(&js)?;
         let items: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
-        let mut cache = self.nodes.lock().unwrap();
+        let mut cache = self.nodes.lock_safe();
         cache.clear();
         let mut nodes = Vec::new();
         for (i, v) in items.into_iter().enumerate() {
@@ -258,7 +259,7 @@ JSON.stringify(out);
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
         let t0 = vyra_core::cursor_fx::mark_action_start();
-        let prev = *self.last_pos.lock().unwrap();
+        let prev = *self.last_pos.lock_safe();
         let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
         let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
         let tag = vyra_core::cursor_fx::VIRTUAL_TAG;
@@ -299,7 +300,7 @@ if (steps > 1) {{
             start.0, start.1
         );
         jxa(&js)?;
-        *self.last_pos.lock().unwrap() = Some((x, y));
+        *self.last_pos.lock_safe() = Some((x, y));
         if fx && vyra_core::cursor_fx::yielded_since(t0) {
             return Err("Kullanıcı fareye dokundu; işlem durduruldu.".into());
         }
@@ -333,7 +334,7 @@ for (let c = 1; c <= {clicks}; c++) {{
     fn hover(&self, target: Target) -> BodyResult<()> {
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
-        let prev = *self.last_pos.lock().unwrap();
+        let prev = *self.last_pos.lock_safe();
         let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
         let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
         let tag = vyra_core::cursor_fx::VIRTUAL_TAG;
@@ -355,7 +356,7 @@ for (let i = 1; i <= {steps}; i++) {{
             start.0, start.0, start.1, start.1
         );
         let r = jxa(&js).map(|_| ());
-        *self.last_pos.lock().unwrap() = Some((x, y));
+        *self.last_pos.lock_safe() = Some((x, y));
         r
     }
 
@@ -390,7 +391,7 @@ post($.CGEventCreateMouseEvent(null, 2, p1, 0));
             from.0, from.1, to.0, to.1
         );
         let r = jxa(&js).map(|_| ());
-        *self.last_pos.lock().unwrap() = Some(to);
+        *self.last_pos.lock_safe() = Some(to);
         r
     }
 

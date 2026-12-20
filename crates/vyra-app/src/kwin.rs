@@ -5,6 +5,7 @@
 //! - Ctrl+Space kısayolu paneli açar/küçültür,
 //! - ajan istediğinde belirli bir pencere KWin üzerinden öne getirilir.
 use std::process::{Command, Stdio};
+use vyra_core::LockExt;
 
 const NAME: &str = "vyra-pill";
 const BUS: &str = "app.vyra.desktop.Pill";
@@ -385,7 +386,7 @@ pub fn serve(app: tauri::AppHandle) {
         /// Panelin monitörü (x, y, genişlik, yükseklik): arka plan rengi buradan örneklenir.
         /// KWin geometriyi tam sayı (`iiii`) gönderir.
         fn retint(&self, x: i32, y: i32, w: i32, h: i32, top: i32) {
-            *MON.lock().unwrap() = Some((x, y, w, h, top));
+            *MON.lock_safe() = Some((x, y, w, h, top));
             tint(self.0.clone());
         }
         /// Odaktaki pencere (KWin betiği her değişimde çağırır); MCP yazmadan önce okur.
@@ -473,14 +474,14 @@ pub fn tint(app: tauri::AppHandle) {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tauri::Emitter;
     static BUSY: AtomicBool = AtomicBool::new(false);
-    if MON.lock().unwrap().is_none() || BUSY.swap(true, Ordering::SeqCst) {
+    if MON.lock_safe().is_none() || BUSY.swap(true, Ordering::SeqCst) {
         return;
     }
     // Pencere geçişlerinde art arda istek gelir: kısa bekleyip en son durumu bir kez örnekle
     // (ekran görüntüsü her biri ~0,3 sn CPU).
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(400));
-        let Some((x, y, w, h, top)) = *MON.lock().unwrap() else {
+        let Some((x, y, w, h, top)) = *MON.lock_safe() else {
             BUSY.store(false, Ordering::SeqCst);
             return;
         };

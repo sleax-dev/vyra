@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Mutex;
 use vyra_core::body::{parse_combo, Body, BodyResult, Button, Dir, Monitor, Node, Shot, Target};
+use vyra_core::LockExt;
 
 pub struct WindowsBody {
     nodes: Mutex<HashMap<u32, (i32, i32)>>,
@@ -261,7 +262,7 @@ ConvertTo-Json -InputObject $out -Compress
         );
         let raw = ps(&script)?;
         let items: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap_or_default();
-        let mut cache = self.nodes.lock().unwrap();
+        let mut cache = self.nodes.lock_safe();
         cache.clear();
         let mut nodes = Vec::new();
         for (i, v) in items.into_iter().enumerate() {
@@ -286,7 +287,7 @@ ConvertTo-Json -InputObject $out -Compress
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
         let t0 = vyra_core::cursor_fx::mark_action_start();
-        let prev = *self.last_pos.lock().unwrap();
+        let prev = *self.last_pos.lock_safe();
         let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
         let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
         let btn_name = match button {
@@ -311,7 +312,7 @@ ConvertTo-Json -InputObject $out -Compress
             start.0, start.1
         );
         ps(&move_script)?;
-        *self.last_pos.lock().unwrap() = Some((x, y));
+        *self.last_pos.lock_safe() = Some((x, y));
         if fx && vyra_core::cursor_fx::yielded_since(t0) {
             return Err("Kullanıcı fareye dokundu; işlem durduruldu.".into());
         }
@@ -331,7 +332,7 @@ ConvertTo-Json -InputObject $out -Compress
     fn hover(&self, target: Target) -> BodyResult<()> {
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
-        let prev = *self.last_pos.lock().unwrap();
+        let prev = *self.last_pos.lock_safe();
         let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
         let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
         if fx && steps > 1 {
@@ -342,7 +343,7 @@ ConvertTo-Json -InputObject $out -Compress
             start.0, start.1
         );
         let r = ps(&script).map(|_| ());
-        *self.last_pos.lock().unwrap() = Some((x, y));
+        *self.last_pos.lock_safe() = Some((x, y));
         r
     }
 
@@ -368,7 +369,7 @@ ConvertTo-Json -InputObject $out -Compress
             from.0, from.1, from.0, from.1, to.0, to.1
         );
         let r = ps(&script).map(|_| ());
-        *self.last_pos.lock().unwrap() = Some(to);
+        *self.last_pos.lock_safe() = Some(to);
         r
     }
 

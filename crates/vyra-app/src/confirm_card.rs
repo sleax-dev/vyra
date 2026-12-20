@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
+use vyra_core::LockExt;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -40,7 +41,7 @@ pub fn start(app: tauri::AppHandle) {
             match vyra_core::confirm::pending() {
                 Some(p) if p.id != last => {
                     last = p.id.clone();
-                    *SHOWN.lock().unwrap() = Some((p.id.clone(), now_ms()));
+                    *SHOWN.lock_safe() = Some((p.id.clone(), now_ms()));
                     crate::show_pill(&app);
                     let _ = app.emit(
                         "confirm-ask",
@@ -49,7 +50,7 @@ pub fn start(app: tauri::AppHandle) {
                 }
                 None if !last.is_empty() => {
                     last.clear();
-                    *SHOWN.lock().unwrap() = None;
+                    *SHOWN.lock_safe() = None;
                     let _ = app.emit("confirm-clear", ());
                 }
                 _ => {}

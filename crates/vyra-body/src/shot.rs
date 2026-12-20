@@ -431,6 +431,18 @@ fn draw_label(img: &mut image::RgbImage, x0: i32, y0: i32, text: &str, mag: i32)
     }
 }
 
+/// Ekranın **tolerans payı olan** parmak izi: 32x18 gri küçük resim, her piksel 3 bite indirilip FNV ile
+/// özetlenir. Saat/imleç gibi küçük değişimler aynı izi verir; pencere/sayfa değişimi farklı iz verir.
+pub fn fingerprint(jpeg: &[u8]) -> Option<u64> {
+    let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?;
+    let g = image::imageops::resize(&img.to_luma8(), 32, 18, FilterType::Triangle);
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for p in g.pixels() {
+        h = (h ^ u64::from(p.0[0] >> 5)).wrapping_mul(0x0100_0000_01b3);
+    }
+    Some(h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,5 +509,31 @@ mod tests {
         assert_eq!(dp2.height, 720);
         assert!((dp2.scale - 1920.0 / 1280.0).abs() < 1e-9);
         assert_eq!(dp2.monitor.as_deref(), Some("DP-2"));
+    }
+
+    #[test]
+    fn parmak_izi_kucuk_gurultuye_dayanikli_buyuk_degisime_duyarli() {
+        let enc = |f: &dyn Fn(u32, u32) -> u8| {
+            let img = image::GrayImage::from_fn(320, 180, |x, y| image::Luma([f(x, y)]));
+            let mut out = Vec::new();
+            JpegEncoder::new_with_quality(&mut out, 80)
+                .encode_image(&image::DynamicImage::ImageLuma8(img))
+                .unwrap();
+            out
+        };
+        let a = enc(&|x, _| if x < 160 { 40 } else { 200 });
+        let a2 = enc(&|x, y| if x < 160 { 40 } else { 200 } + u8::from(x == 3 && y == 3));
+        let b = enc(&|_, y| if y < 90 { 40 } else { 200 });
+        assert_eq!(
+            fingerprint(&a),
+            fingerprint(&a2),
+            "tek piksel farkı aynı iz"
+        );
+        assert_ne!(
+            fingerprint(&a),
+            fingerprint(&b),
+            "yerleşim değişince iz değişir"
+        );
+        assert_eq!(fingerprint(b"jpeg degil"), None);
     }
 }
