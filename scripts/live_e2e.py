@@ -71,6 +71,23 @@ obs = t.split("gözlem=")[1].split(" ")[0]
 err, t = shot(since=obs)
 ok(not err and ("DEĞİŞMEDİ" in t or "gözlem=" in t), "since ile ikinci görüntü: " + ("değişmedi" if "DEĞİŞMEDİ" in t else "ekran değişmiş (saat/animasyon olabilir)"))
 
+# `since` tüm monitörü izler: odak penceresi dışındaki bir değişiklik (bildirim balonu) görüntüyü yeniden getirmeli.
+import re
+names = re.findall(r"^- (\S+) \(", tool("monitors")[1], re.M)
+bases = {}
+for n in names:
+    _, t0 = tool("screenshot", monitor=n)
+    if "gözlem=" not in t0: continue
+    base = t0.split("gözlem=")[1].split(" ")[0]
+    if "DEĞİŞMEDİ" in tool("screenshot", monitor=n, since=base)[1]: bases[n] = base  # yalnız sabit monitörler
+if bases:
+    subprocess.run(["notify-send", "-t", "8000", "Vyra canlı test", "since bildirim denemesi"], check=False)
+    time.sleep(1.5)
+    changed = [n for n, b in bases.items() if "DEĞİŞMEDİ" not in tool("screenshot", monitor=n, since=b)[1]]
+    ok(bool(changed), f"odak dışı değişiklik (bildirim) since ile görüntüyü yeniden getirdi: {changed or 'hiçbir sabit monitörde görünmedi'}")
+else:
+    print("BİLGİ  sabit monitör yok; bildirim denemesi atlandı")
+
 # İlerleme koruması: ekranı değiştirmeyen 3 eylemden sonra uyarı.
 stuck = False
 cur = obs

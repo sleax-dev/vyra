@@ -1,6 +1,6 @@
 # DeskDive → Vyra: Analiz ve Aktarım Planı
 
-> **Durum (2026-12-20 ~07:00): UYGULANDI, v0.2.0.** Sleax "profesyonel olmayan, sağlıksız ya da basit kalmış her şeyi baştan yap" dedi. Faz 0, 1, 2 ve 4 uygulandı ve canlı testlendi (§A, §A.4). Faz 3 ve 5 bilerek dışarıda bırakıldı (§A.4 karar defteri). Faz 6 (main.rs bölme) için §A.3'e bak.
+> **Durum (2026-12-20 ~07:00): UYGULANDI, v0.2.0.** Sleax "profesyonel olmayan, sağlıksız ya da basit kalmış her şeyi baştan yap" dedi. Faz 0, 1 ve 2 tam; Faz 3 ve 4 kısmen uygulandı; Faz 5 bilerek dışarıda; denetim sırasında planda olmayan beş güvenilirlik işi daha eklendi. Hepsi canlı testlendi (§A.3, §A.4). Faz 6 (main.rs bölme) için §A.3'e bak.
 >
 > Tarih: 2026-12-20 · İncelenen: `lymvista/DeskDive` `main`, v0.4.1 (kaynak salt okunur açıldı, çalıştırılmadı) · Karşılaştırılan: `~/project/vyra` (v0.1.0 `f8aa792` → v0.2.0).
 > Kural hatırlatması (`projects/vyra/Kurallar.md`): önce yerelde derle (`install-local.sh`), Sleax'ın PC'sinde test, **GitHub'a commit/push yalnız Sleax açıkça istediğinde** (2026-12-20: "githuba en güncel halini gönderelim" ile verildi).
@@ -50,7 +50,7 @@ Denetim yöntemi: `clippy`, `cargo fmt --check`, `cargo test`, grep taramaları,
 
 **Davranış değişikliği (Sleax test etmeli):** `kill_app` artık yalnız **tam süreç adı** eşler (`spotify`, `discord`, `chrome`). "Zen Browser" gibi adlar önce KWin pencere kapatma yolundan geçer (değişmedi); pencere bulunamazsa ve süreç adı farklıysa (`zen-bin` gibi) artık "bulunamadı" döner. Sorun çıkarsa eşleme tablosuna (pencere sınıfı → süreç adı) çevirilecek, regex'e dönülmeyecek.
 
-### A.2 İlk açık bulguların sonu (hepsi kapandı ya da karara bağlandı)
+### A.2 İlk açık bulguların son durumu
 
 | # | Bulgu | Durum |
 | --- | --- | --- |
@@ -74,8 +74,10 @@ Denetim yöntemi: `clippy`, `cargo fmt --check`, `cargo test`, grep taramaları,
 | 0 (ACP, güvenilmeyen içerik, belge) | **Tamam**, testli |
 | 1 (runtime.lock, RepeatGuard, `kill_app`/betik sertleştirme, CI, duman testi) | **Tamam**, testli |
 | 2 (fiziksel onay kapısı, kurulum akışı, `doctor`) | **Tamam**, canlı testli |
-| 4 (ProgressGuard, gözlem kimliği + `since`, Durdur'un uçuştaki eylemi kesmesi, mikrofon kurtarma, tur süre sınırı, yakalama dışlama) | **Tamam**, canlı testli |
-| 3, 5 | Bilerek yapılmadı (§A.4) |
+| 3 (zarf + gözlem kimliği) | **Kısmen.** `screenshot` gözlem kimliği ve `since` (değişmeyen görüntü gönderilmez) var, ProgressGuard dahil. **Yok:** bayat `observation_id` ile koordinat tıklamasını reddetme (§A.4: model kimliği nadiren geçirirse zayıf) |
+| 4 (`doctor` + `connect/disconnect`) | **Kısmen.** `vyra-mcp doctor [--json]` var. **Yok:** `connect/disconnect` komutları (istemci bağlama sihirbazda yapılıyor) |
+| 5 (`dry_run`/`guide`) | Bilerek yapılmadı (§A.4) |
+| Plan dışı, denetimde eklendi | Durdur'un uçuştaki eylemi kesmesi, girdilerin hata anında bırakılması, mikrofon kurtarma, tur süre sınırı (10 dk), kendi arayüzünü yakalamadan çıkarma |
 | 6 (`main.rs` bölme) | Ertelendi: saf taşıma, davranış değişimi yok; ayrı iş olarak yapılacak (bkz. ROADMAP) |
 
 ### A.4 Karar defteri: DeskDive'ın daha iyi yaptığı ve Vyra'nın önde olduğu yerler

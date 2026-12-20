@@ -845,14 +845,14 @@ impl Vyra {
             match self.run(move |b| b.screenshots(mon_arg.as_deref())).await {
                 Ok(shots) => {
                     self.saw();
-                    // Gözlem kimliği: tolerans payı olan ekran parmak izi. Aynıysa görüntü yeniden gönderilmez;
-                    // eylemlerden sonra da aynıysa model takılmıştır (ilerleme koruması).
-                    // Odaktaki pencere bu görüntüdeyse yalnız onun bölgesi izlenir: başka yerdeki video ya da canlı
-                    // terminal eylemin etkisini gizlemesin.
+                    // Gözlem kimliği (`since`): TÜM görüntünün tolerans payı olan parmak izi; ekranın herhangi bir
+                    // yerindeki değişiklik (bildirim, odaksız pencere) görüntünün yeniden gönderilmesini sağlar.
+                    // İlerleme koruması ise yalnız odaktaki pencerenin bölgesini izler: başka yerdeki video ya da
+                    // canlı terminal eylemin etkisizliğini gizlemesin.
                     let active = vyra_core::focus::read_windows()
                         .into_iter()
                         .find(|w| w.active && !w.minimized);
-                    let fps: Option<Vec<u64>> = tokio::task::block_in_place(|| {
+                    let fps: Option<Vec<(u64, u64)>> = tokio::task::block_in_place(|| {
                         shots
                             .iter()
                             .map(|s| {
@@ -864,29 +864,36 @@ impl Vyra {
                                         (s.width, s.height),
                                     )
                                 });
-                                vyra_body::shot::fingerprint_in(&s.jpeg, rect)
+                                Some((
+                                    vyra_body::shot::fingerprint(&s.jpeg)?,
+                                    vyra_body::shot::fingerprint_in(&s.jpeg, rect)?,
+                                ))
                             })
                             .collect()
                     });
-                    let obs = fps.map(|v| {
-                        let h = v.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, f| {
+                    let mix = |it: &mut dyn Iterator<Item = u64>| {
+                        it.fold(0xcbf2_9ce4_8422_2325u64, |h, f| {
                             (h ^ f).wrapping_mul(0x0100_0000_01b3)
-                        });
-                        (format!("{h:016x}"), h)
+                        })
+                    };
+                    let obs = fps.as_ref().map(|v| {
+                        let h = mix(&mut v.iter().map(|p| p.0));
+                        format!("{h:016x}")
                     });
-                    let stuck = obs.as_ref().is_some_and(|(_, h)| {
+                    let stuck = fps.as_ref().is_some_and(|v| {
+                        let region = mix(&mut v.iter().map(|p| p.1));
                         self.progress
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
-                            .observe(*h)
+                            .observe(region)
                     });
-                    if let (Some((id, _)), Some(since)) = (&obs, a.since.as_deref()) {
+                    if let (Some(id), Some(since)) = (&obs, a.since.as_deref()) {
                         if id == since && !stuck {
                             return Ok(text(format!("DEĞİŞMEDİ (gözlem {id}); ekran önceki görüntüyle aynı, görüntü yeniden gönderilmedi.")));
                         }
                     }
                     let mut blocks = Vec::with_capacity(shots.len() * 2 + 2);
-                    if let Some((id, _)) = &obs {
+                    if let Some(id) = &obs {
                         blocks.push(ContentBlock::text(format!("gözlem={id} (sonraki screenshot'ta since=\"{id}\" ver; değişmediyse görüntü gelmez)")));
                     }
                     if stuck {

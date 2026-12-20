@@ -1,0 +1,4 @@
+#!/bin/sh
+# Canlı onay-kartı testi için sahte systemctl: gerçek kapatma yerine çağrıyı günlüğe yazar.
+# Kullanım: PATH="$PWD/scripts/fakebin:$PATH" vyra-app   (günlük: /tmp/vyra-fake-systemctl.log)
+echo "$(date +%T) systemctl $*" >> /tmp/vyra-fake-systemctl.log

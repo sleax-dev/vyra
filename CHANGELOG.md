@@ -13,7 +13,7 @@ All notable changes to **Vyra** are documented in this file.
 
 ### Added
 - **Single writer across processes** (`runtime.lock`) and a **repeat guard** (4 identical actions in 15 s) and a **progress guard** (3 consecutive actions without a screen change).
-- **Observation ids:** `screenshot` returns a tolerant screen fingerprint; `since=<id>` skips resending an unchanged image.
+- **Observation ids:** `screenshot` returns a tolerant whole-screen fingerprint; `since=<id>` skips resending an unchanged image (any change anywhere on the monitor, e.g. a notification, resends it). The progress guard watches only the focused window's region (falls back to the whole monitor), so a video elsewhere cannot hide a stuck action.
 - **Stop reaches in-flight actions:** the Stop button, double Esc and mouse takeover now also halt a running `type_text`/drag in the MCP process.
 - **Microphone recovery:** a lost or stalled mic is detected (3 s without audio) and reopened with back-off; the pill shows the state, and a final failure is reported instead of silently listening to nothing.
 - **Turn deadline:** an agent turn that hangs for 10 minutes is interrupted with a clear message.
@@ -21,6 +21,8 @@ All notable changes to **Vyra** are documented in this file.
 - `vyra-mcp doctor [--json]`, `scripts/live_e2e.py`, CI (fmt, clippy `-D warnings`, tests, MCP smoke test, MSRV 1.94), `SHA256SUMS` for releases.
 
 ### Changed
+- A lost audio stream logs one error line instead of thousands per second.
+- Live test scripts `live_confirm`, `live_stop`, `live_mic`, `live_a11y` (the old `live_body.py` is removed); `scripts/fakebin/systemctl` lets the confirm-card test run without any real shutdown.
 - Held keys/buttons are always released if an input sequence fails midway.
 - Poisoned mutexes no longer crash long-lived voice/cursor threads.
 - Whole workspace is `rustfmt`-formatted; minimum supported Rust is 1.94.

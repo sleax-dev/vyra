@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Canlı onay-kartı testi (fareyi oynatır, ekrana dokunur!). KENDİ örneğinizi şöyle başlatın:
-  PATH=/tmp/vyra-fakebin:$PATH VYRA_SHOW_IN_CAPTURE=1 ~/.local/share/vyra/bin/vyra-app
-(/tmp/vyra-fakebin/systemctl: çağrıyı bir günlüğe yazan sahte betik; gerçek kapatma ASLA tetiklenmez).
+  PATH="$PWD/scripts/fakebin:$PATH" VYRA_SHOW_IN_CAPTURE=1 ~/.local/share/vyra/bin/vyra-app
+(scripts/fakebin/systemctl: çağrıyı bir günlüğe yazan sahte betik; gerçek kapatma ASLA tetiklenmez).
 Kart DP-2 üstünde, Onayla ~(2208,49), Reddet ~(2154,49) varsayılır (1920x1080 @ 1080,0 monitör); farklıysa ayarlayın.
 Sınanan: hareket + sentetik tıklama ONAYLAMAZ; Reddet çalışır; model onay veremez ve girişler kapalıdır."""
 import json, os, subprocess, sys, time
@@ -11,7 +11,7 @@ ONAYLA, REDDET = (2208, 49), (2154, 49)
 os.environ["YDOTOOL_SOCKET"] = f"/run/user/{os.getuid()}/.ydotool_socket"
 PEND = os.path.expanduser("~/.local/share/vyra/confirm/pending.txt")
 FAKE_LOG = "/tmp/vyra-fake-systemctl.log"
-if "/tmp/vyra-fakebin" not in open(f"/proc/{subprocess.check_output(['pgrep','-x','vyra-app']).split()[0].decode()}/environ").read():
+if "scripts/fakebin" not in open(f"/proc/{subprocess.check_output(['pgrep','-x','vyra-app']).split()[0].decode()}/environ").read():
     print("DURDU  vyra-app sahte systemctl PATH'i olmadan çalışıyor; gerçek kapatma riski var."); sys.exit(2)
 p = subprocess.Popen([BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
 _id = 0

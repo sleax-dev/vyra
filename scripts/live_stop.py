@@ -24,7 +24,7 @@ fname = os.path.basename(path)
 kw = subprocess.Popen(["kwrite", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 def ok(c, m):
     print(("TAMAM  " if c else "HATA   ") + m, flush=True)
-    if not c: kw.terminate(); sys.exit(1)
+    if not c: kw.kill(); sys.exit(1)
 for _ in range(30):
     if any(fname in l and "[odakta]" in l for l in tool("windows")[1].split("\n")): break
     time.sleep(0.2)
@@ -46,5 +46,5 @@ time.sleep(0.4)
 time.sleep(0.5)
 err, msg = tool("type_text", text="devam", app="kwrite")
 ok(not err, "Durdur'dan sonra yeni eylem yeniden çalışıyor: " + msg[:60])
-kw.terminate(); p.stdin.close()
+kw.kill(); p.stdin.close()
 print("canlı durdur testi geçti")
