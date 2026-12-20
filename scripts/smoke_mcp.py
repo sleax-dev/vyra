@@ -82,4 +82,28 @@ ok("onay kartı" not in r["content"][0]["text"], "onay kalkınca giriş araçlar
 
 p.stdin.close(); p.wait(timeout=5)
 ok(not glob.glob(f"{data}/ipc/*.txt"), "çıkışta ipc dosyası silindi")
-print("duman testi geçti")
+
+# --dry-run: yan etkili araçlar "yapılmadı" notu döner (hata değil), salt-okunur olanlar çalışır, kapatma kartı açılmaz.
+data2 = tempfile.mkdtemp(prefix="vyra-smoke-dry-")
+q = subprocess.Popen(["target/debug/vyra-mcp", "--dry-run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                     stderr=subprocess.DEVNULL, text=True, env={"VYRA_DATA_DIR": data2, "PATH": "/usr/bin"})
+def qcall(method, params=None):
+    global _id; _id += 1
+    q.stdin.write(json.dumps({"jsonrpc": "2.0", "id": _id, "method": method, "params": params or {}}) + "\n"); q.stdin.flush()
+    return json.loads(q.stdout.readline())
+qcall("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "0"}})
+q.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); q.stdin.flush()
+def qtool(name, **args): return qcall("tools/call", {"name": name, "arguments": args})["result"]
+for name, args in [("click", {"x": 5, "y": 5}), ("type_text", {"text": "x"}), ("key", {"combo": "Enter"}), ("open", {"target": "x"}),
+                   ("system", {"action": "shutdown"}), ("system", {"action": "kill_app", "query": "x"}), ("media", {"action": "pause"}),
+                   ("memory", {"action": "remember", "key": "k", "value": "v"}), ("clipboard", {"action": "write", "text": "x"})]:
+    r = qtool(name, **args)
+    ok(not r.get("isError") and r["content"][0]["text"].startswith("DRY RUN"), f"--dry-run: {name} {args.get('action', '')} yapılmadı notu döndü")
+ok(not os.path.exists(f"{data2}/confirm/pending.txt"), "--dry-run: kapatma onay kartı istemedi")
+ok(not os.path.exists(f"{data2}/runtime.lock"), "--dry-run: masaüstü kilidi alınmadı")
+r = qtool("system", action="info")
+ok(not r.get("isError") and not r["content"][0]["text"].startswith("DRY RUN"), "--dry-run: system info gerçekten çalıştı")
+r = qtool("memory", action="list")
+ok(not r["content"][0]["text"].startswith("DRY RUN"), "--dry-run: memory list gerçekten çalıştı")
+q.stdin.close()
+print("duman testi (dry-run dahil) geçti")

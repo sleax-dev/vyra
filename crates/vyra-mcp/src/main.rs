@@ -215,6 +215,8 @@ struct Vyra {
     /// Aynı eylemin art arda tekrarını (flailing) keser; yalnız click/type_text/open/pencere araçları kullanır.
     repeat: Arc<std::sync::Mutex<vyra_core::guard::RepeatGuard>>,
     progress: Arc<std::sync::Mutex<vyra_core::guard::ProgressGuard>>,
+    /// `--dry-run`: yan etkili araçlar hiçbir şey yapmadan "yapılmadı" notu döner (yeni bir istemciyi güvenle denemek için).
+    dry: bool,
     tool_router: ToolRouter<Self>,
 }
 
@@ -565,6 +567,39 @@ macro_rules! act {
     };
 }
 
+/// `dry!(self, "araç")`: kuru çalıştırmada araçtan not döndürüp çıkar.
+macro_rules! dry {
+    ($s:expr, $what:expr) => {
+        if let Some(r) = $s.dry_note($what) {
+            return Ok(r);
+        }
+    };
+}
+
+/// Kuru çalıştırmada engellenecek (gerçek yan etkisi olan) araç/eylem çiftleri; salt-okunur eylemler çalışır.
+fn dry_mutates(tool: &str, action: &str) -> bool {
+    let a = action.trim().to_lowercase();
+    match tool {
+        "system" => matches!(
+            a.as_str(),
+            "kill_app"
+                | "kill"
+                | "close_app"
+                | "brightness"
+                | "shutdown"
+                | "poweroff"
+                | "reboot"
+                | "restart"
+                | "sleep"
+                | "suspend"
+                | "lock"
+        ),
+        "media" => a != "status",
+        "memory" => !matches!(a.as_str(), "list" | "search" | "get"),
+        _ => true,
+    }
+}
+
 #[tool_router]
 impl Vyra {
     fn new(
@@ -580,8 +615,19 @@ impl Vyra {
             action_lock: Arc::new(tokio::sync::Mutex::new(())),
             repeat: Default::default(),
             progress: Default::default(),
+            dry: false,
             tool_router: Self::tool_router(),
         }
+    }
+
+    fn with_dry(mut self, dry: bool) -> Self {
+        self.dry = dry;
+        self
+    }
+
+    /// Kuru çalıştırmada yan etkili bir çağrı için dönecek not; gerçek modda `None`.
+    fn dry_note(&self, what: &str) -> Option<CallToolResult> {
+        self.dry.then(|| text(format!("DRY RUN (--dry-run): `{what}` gerçek modda çalışırdı; masaüstüne hiçbir şey yapılmadı.")))
     }
 
     /// Süreç içi sırayı ve süreçler arası tek yazıcı kilidini alır. Kilit dosyası açılamazsa
@@ -717,6 +763,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<FocusWindowArgs>,
     ) -> Result<CallToolResult, McpError> {
+        dry!(self, "focus_window");
         let _g = act!(self);
         if self.repeated(format!("focus:{}", a.target)) {
             return Ok(fail(REPEAT_MSG));
@@ -742,6 +789,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<WindowActionArgs>,
     ) -> Result<CallToolResult, McpError> {
+        dry!(self, "window_action");
         let _g = act!(self);
         if self.repeated(format!("window:{}:{}:{:?}", a.target, a.action, a.monitor)) {
             return Ok(fail(REPEAT_MSG));
@@ -772,6 +820,7 @@ impl Vyra {
         let do_paste = a.paste.unwrap_or(false);
         let action = a.action.trim().to_lowercase();
         if action == "write" || action == "set" {
+            dry!(self, "clipboard");
             let _g = act!(self);
             let txt = a.text.unwrap_or_default();
             let copied = tokio::task::spawn_blocking(move || clipboard_write(&txt))
@@ -968,6 +1017,7 @@ impl Vyra {
 
     #[tool(description = "Run a coding task in a registered project.")]
     async fn code(&self, Parameters(a): Parameters<CodeArgs>) -> Result<CallToolResult, McpError> {
+        dry!(self, "code");
         let s = vyra_core::settings::Settings::load();
         let pl = match code::plan(&s, &a.project, &a.task, a.level.as_deref()) {
             Ok(p) => p,
@@ -1088,6 +1138,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<ClickArgs>,
     ) -> Result<CallToolResult, McpError> {
+        dry!(self, "click");
         let _g = act!(self);
         if self.repeated(format!(
             "click:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}",
@@ -1155,6 +1206,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<HoverArgs>,
     ) -> Result<CallToolResult, McpError> {
+        dry!(self, "hover");
         let _g = act!(self);
         let target = if let Some(id) = a.id {
             Target::Id(id)
@@ -1173,6 +1225,7 @@ impl Vyra {
 
     #[tool(description = "Left-button drag between two global coordinates.")]
     async fn drag(&self, Parameters(a): Parameters<DragArgs>) -> Result<CallToolResult, McpError> {
+        dry!(self, "drag");
         let _g = act!(self);
         self.progress_act();
         Ok(
@@ -1195,6 +1248,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<TypeArgs>,
     ) -> Result<CallToolResult, McpError> {
+        dry!(self, "type_text");
         let _g = act!(self);
         if self.repeated(format!("type:{}:{:?}", a.text, a.clear)) {
             return Ok(fail(REPEAT_MSG));
@@ -1266,6 +1320,7 @@ impl Vyra {
 
     #[tool(description = "Press key/shortcut and return updated focused window/tab title.")]
     async fn key(&self, Parameters(a): Parameters<KeyArgs>) -> Result<CallToolResult, McpError> {
+        dry!(self, "key");
         let _g = act!(self);
         if is_blocked_key(&a.combo) {
             return Ok(fail(format!(
@@ -1316,6 +1371,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<ScrollArgs>,
     ) -> Result<CallToolResult, McpError> {
+        dry!(self, "scroll");
         let _g = act!(self);
         let dir = match a.direction.as_str() {
             "up" => Dir::Up,
@@ -1333,6 +1389,7 @@ impl Vyra {
 
     #[tool(description = "Open app, URL, URI, or file/folder; focuses if already running.")]
     async fn open(&self, Parameters(a): Parameters<OpenArgs>) -> Result<CallToolResult, McpError> {
+        dry!(self, "open");
         let _g = act!(self);
         if self.repeated(format!("open:{}:{:?}", a.target, a.app)) {
             return Ok(fail(REPEAT_MSG));
@@ -1363,6 +1420,9 @@ impl Vyra {
         Parameters(a): Parameters<MediaArgs>,
     ) -> Result<CallToolResult, McpError> {
         let act = a.action.trim().to_lowercase();
+        if dry_mutates("media", &act) {
+            dry!(self, &format!("media {act}"));
+        }
         if matches!(act.as_str(), "volume_set" | "set_volume") {
             if let Some(p) = a.percent.filter(|&p| p > 100) {
                 return Ok(fail(format!(
@@ -1404,6 +1464,9 @@ impl Vyra {
         Parameters(a): Parameters<SystemArgs>,
     ) -> Result<CallToolResult, McpError> {
         let act = a.action.trim().to_lowercase();
+        if dry_mutates("system", &act) {
+            dry!(self, &format!("system {act}"));
+        }
         Ok(
             match tokio::task::spawn_blocking(move || match act.as_str() {
                 "info" | "status" => Ok(vyra_core::sysops::system_info()),
@@ -1446,6 +1509,9 @@ impl Vyra {
         Parameters(a): Parameters<MemoryArgs>,
     ) -> Result<CallToolResult, McpError> {
         let act = a.action.trim().to_lowercase();
+        if dry_mutates("memory", &act) {
+            dry!(self, &format!("memory {act}"));
+        }
         Ok(
             match tokio::task::spawn_blocking(move || {
                 let mut mem = vyra_core::memory::Memory::load();
@@ -1555,7 +1621,12 @@ async fn main() -> anyhow::Result<()> {
     if let Some(w) = why {
         eprintln!("beden kurulamadı: {w}");
     }
+    let dry = args.iter().any(|a| a == "--dry-run") || std::env::var_os("VYRA_DRY_RUN").is_some();
+    if dry {
+        eprintln!("[vyra] KURU ÇALIŞTIRMA: yan etkili araçlar hiçbir şey yapmaz");
+    }
     let r = Vyra::new(inbox, gate, body)
+        .with_dry(dry)
         .serve(rmcp::transport::stdio())
         .await?
         .waiting()
@@ -1764,7 +1835,7 @@ mod tests {
         }
     }
 
-    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn vyra_for_test() -> Vyra {
         let (body, _) = vyra_body::default_body();
@@ -1775,7 +1846,7 @@ mod tests {
     /// kart kalkınca eylem yeniden mümkündür.
     #[tokio::test]
     async fn onay_karti_acikken_girisler_kapali() {
-        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _g = ENV.lock().await;
         let d = std::env::temp_dir().join(format!("vyra-mcp-test-{}", std::process::id()));
         std::env::set_var("VYRA_DATA_DIR", &d);
         let _ = std::fs::remove_dir_all(&d);
@@ -1799,5 +1870,43 @@ mod tests {
         assert!(k("a"), "4. aynı eylem engellenmeli");
         assert!(!k("b"), "farklı eylem sayacı sıfırlar");
         assert!(!k("a"));
+    }
+
+    #[test]
+    fn kuru_calistirma_yalniz_yan_etkiyi_keser() {
+        for (t, a) in [
+            ("system", "shutdown"),
+            ("system", "kill_app"),
+            ("system", "brightness"),
+            ("system", "lock"),
+            ("media", "pause"),
+            ("media", "volume_set"),
+            ("memory", "remember"),
+            ("memory", "forget"),
+            ("code", "x"),
+        ] {
+            assert!(dry_mutates(t, a), "{t} {a} kuru modda engellenmeli");
+        }
+        for (t, a) in [
+            ("system", "info"),
+            ("system", "list_apps"),
+            ("system", "find_file"),
+            ("media", "status"),
+            ("memory", "list"),
+            ("memory", "search"),
+        ] {
+            assert!(!dry_mutates(t, a), "{t} {a} salt-okunur, çalışmalı");
+        }
+    }
+
+    #[tokio::test]
+    async fn kuru_calistirmada_eylem_araci_notla_doner() {
+        let v = vyra_for_test().with_dry(true);
+        let r = v.dry_note("click").expect("kuru modda not dönmeli");
+        assert_ne!(r.is_error, Some(true), "hata değil, bilgi notu");
+        assert!(
+            vyra_for_test().dry_note("click").is_none(),
+            "gerçek modda not yok"
+        );
     }
 }
