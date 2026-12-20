@@ -18,9 +18,19 @@ node --check crates/vyra-app/ui/overlay.js
 node --check crates/vyra-app/ui/pill.js
 node --check crates/vyra-app/ui/settings.js
 
+# MSRV check (Rust 1.94) and format check, as CI runs them
+cargo +1.94 check --workspace --locked
+cargo fmt --all --check
+
+# MCP smoke test, `vyra-mcp doctor`, and live desktop tests (they touch the screen; read the script header first)
+python3 scripts/smoke_mcp.py
+python3 scripts/live_e2e.py
+
 # Build & install release locally (Linux, auto-enables Vulkan GPU if available)
 ./scripts/install-local.sh
 ```
+
+> **No `libclang` installed?** Builds fail inside `whisper-rs-sys` (bindgen). Set `WHISPER_DONT_GENERATE_BINDINGS=1` to use the bundled bindings; `scripts/install-local.sh` does this automatically when libclang is missing.
 
 ## Guidelines
 

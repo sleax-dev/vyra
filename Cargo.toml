@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/vyra-core", "crates/vyra-mcp", "crates/vyra-app", "crates/vyra-setup", "crates/vyra-bridge", "crates/vyra-body", "crates/vyra-stt", "crates/vyra-audio"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 # Bağımlılıklar (tauri-plugin-*) en az 1.94 ister; CI `msrv` işi bunu doğrular.
 rust-version = "1.94"

@@ -4,6 +4,7 @@ description = "Vyra masaüstü uygulaması: kurulum sihirbazı ve ayarlar"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 license.workspace = true
 
 [build-dependencies]
@@ -13,11 +14,11 @@ tauri-build = { version = "2", features = [] }
 vyra-core = { path = "../vyra-core" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 serde = { version = "1.0.230", features = ["derive"] }
-vyra-bridge = { version = "0.1.0", path = "../vyra-bridge" }
+vyra-bridge = { path = "../vyra-bridge" }
 serde_json = "1.0.157"
-vyra-audio = { version = "0.1.0", path = "../vyra-audio" }
-vyra-setup = { version = "0.1.0", path = "../vyra-setup" }
-vyra-stt = { version = "0.1.0", path = "../vyra-stt" }
+vyra-audio = { path = "../vyra-audio" }
+vyra-setup = { path = "../vyra-setup" }
+vyra-stt = { path = "../vyra-stt" }
 vyra-body = { path = "../vyra-body" }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-single-instance = "2.5.5"

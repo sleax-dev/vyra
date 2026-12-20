@@ -3,10 +3,11 @@ name = "vyra-body"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 license.workspace = true
 
 [dependencies]
-vyra-core = { version = "0.1.0", path = "../vyra-core" }
+vyra-core = { path = "../vyra-core" }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt", "macros"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }

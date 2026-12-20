@@ -4,6 +4,7 @@ description = "Vyra MCP sunucusu (stdio): listen, observe"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+publish = false
 license.workspace = true
 
 [dependencies]
@@ -12,6 +13,6 @@ rmcp = { version = "3.15.0", features = ["transport-io", "schemars"] }
 serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.54.2", features = ["full"] }
 anyhow = "1.0.105"
-vyra-body = { version = "0.1.0", path = "../vyra-body" }
+vyra-body = { path = "../vyra-body" }
 serde_json = "1.0.157"
 base64 = "0.23.1"

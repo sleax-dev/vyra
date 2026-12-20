@@ -1,9 +1,9 @@
 # DeskDive → Vyra: Analiz ve Aktarım Planı
 
-> **Durum (2026-12-20 ~06:10): UYGULAMA BAŞLADI.** Sleax onay verdi ve "profesyonel olmayan, sağlıksız ya da basit kalmış her şeyi baştan yap" dedi. Faz 0 ve Faz 1 uygulandı ve testlendi (aşağıda §A). Faz 2 (fiziksel onay kapısı) uygulandı, sonrası sırada. Her faz ayrı commit olarak işlenir.
+> **Durum (2026-12-20 ~07:00): UYGULANDI, v0.2.0.** Sleax "profesyonel olmayan, sağlıksız ya da basit kalmış her şeyi baştan yap" dedi. Faz 0, 1, 2 ve 4 uygulandı ve canlı testlendi (§A, §A.4). Faz 3 ve 5 bilerek dışarıda bırakıldı (§A.4 karar defteri). Faz 6 (main.rs bölme) için §A.3'e bak.
 >
-> Tarih: 2026-12-20 · İncelenen: `lymvista/DeskDive` `main`, v0.4.1 (kaynak salt okunur açıldı, çalıştırılmadı) · Karşılaştırılan: `~/project/vyra` (v0.1.0, `f8aa792`).
-> Kural hatırlatması (`projects/vyra/Kurallar.md`): önce yerelde derle (`install-local.sh`), Sleax'ın PC'sinde test, **GitHub'a commit/push yalnız Sleax açıkça "GitHub'a at" derse**.
+> Tarih: 2026-12-20 · İncelenen: `lymvista/DeskDive` `main`, v0.4.1 (kaynak salt okunur açıldı, çalıştırılmadı) · Karşılaştırılan: `~/project/vyra` (v0.1.0 `f8aa792` → v0.2.0).
+> Kural hatırlatması (`projects/vyra/Kurallar.md`): önce yerelde derle (`install-local.sh`), Sleax'ın PC'sinde test, **GitHub'a commit/push yalnız Sleax açıkça istediğinde** (2026-12-20: "githuba en güncel halini gönderelim" ile verildi).
 
 ## 0. Kapsam, kaynaklar, okunmayanlar
 
@@ -50,21 +50,21 @@ Denetim yöntemi: `clippy`, `cargo fmt --check`, `cargo test`, grep taramaları,
 
 **Davranış değişikliği (Sleax test etmeli):** `kill_app` artık yalnız **tam süreç adı** eşler (`spotify`, `discord`, `chrome`). "Zen Browser" gibi adlar önce KWin pencere kapatma yolundan geçer (değişmedi); pencere bulunamazsa ve süreç adı farklıysa (`zen-bin` gibi) artık "bulunamadı" döner. Sorun çıkarsa eşleme tablosuna (pencere sınıfı → süreç adı) çevirilecek, regex'e dönülmeyecek.
 
-### A.2 Açık bulgular (düzeltilmedi, karar ya da sonraki faz)
+### A.2 İlk açık bulguların sonu (hepsi kapandı ya da karara bağlandı)
 
-| # | Bulgu | Yer | Önem | Plan |
-| --- | --- | --- | --- | --- |
-| O1 | `system(shutdown/reboot, confirmed=true)`: onayı **modelin kendisi** gönderebiliyor | `sysops.rs`, `vyra-mcp` | **Yüksek** | Faz 2 (fiziksel onay kapısı) |
-| O2 | `install_client`: sihirbaz `curl -fsSL <url> \| bash` ve `irm <url> \| iex` çalıştırıyor. Sleax'ın kuralı "uzaktan indirmeler sabit URL + SHA-256 + onaylı" ve DeskDive SKILL'i boruyla shell'i yasaklıyor. Üreticiler (claude.ai, antigravity vb.) betik özeti yayımlamıyor, sabitleme mümkün değil | `vyra-app/src/main.rs` `install_client` | Yüksek (tedarik zinciri) | **KARAR GEREKİR** (§7, soru 6): (a) betiği önce dosyaya indirip özetini ve URL'yi gösteren, kullanıcının onayladığı bir adım; (b) otomatik kurulumu kaldırıp resmî komutu gösterip kopyalatmak; (c) olduğu gibi bırakmak |
-| O3 | Windows `focus.rs` PowerShell `-like '*{t}*'`: tek tırnak doğru kaçışlı (kaçış yok), yalnız joker karakter etkisi | `vyra-core/src/focus.rs` | Düşük | Windows doğrulanınca ortam değişkenine geçir |
-| O4 | `kwin-act.js` sabit dosya adı: eşzamanlı çağrılarda yarış (MCP yolu artık `act!` ile seri; uygulamanın kendi yolu doğrulanmalı) | `vyra-app/src/kwin.rs` | Düşük | Faz 1b |
-| O5 | `vyra-app/src/main.rs` ~2200 satır tek dosya, `dispatch_voice` 238 satır; davranış istem/ifade listesi yamalarıyla büyüyor (`is_uncertain_noise` sabit sözcük listesi) | `vyra-app` | Orta (bakım) | Faz 6 (saf taşıma; önce karakterizasyon testi, `dispatch_voice` en son) |
-| O6 | 98 `.lock().unwrap()`: zehirli kilit ses/imleç gibi uzun yaşayan iş parçacıklarını çökertebilir | tüm crate'ler | Orta | Yalnız uzun yaşayan iş parçacıklarında zehire dayanıklı yardımcı (toplu değişim **yok**) |
-| O7 | macOS/Windows kodu var ama donanımda doğrulanmadı; CI yalnız Linux | ROADMAP | Orta | Doğrulama Sleax/topluluk; CI'a macOS/Windows `check` işi yalnız doğrulanabilir olunca |
-| O8 | `rust-version` (MSRV) yok; `File::try_lock` ≥ 1.89 ister | `Cargo.toml` | Düşük | Yalnız bu makinede 1.100.1 var, MSRV'yi **doğrulayamadığım için yazmadım**; CI `stable` kullanıyor |
-| O9 | `type_text`/`key` `app` verilmezse yalnız `focus_ok` (son görülen pencere) koruması var | `vyra-mcp` | Orta | Faz 2b: `app` yoksa odak penceresini zorunlu sorgula (Discord olayı kuralı) |
-| O10 | Çalışma ağacındaki kullanıcı değişikliği (sistem istemi: "ASLA 'zaten yaptım' deme" kuralı) `RepeatGuard` ile etkileşir: aynı eylemi 4. kez art arda isterse guard engeller | `main.rs` | Bilgi | İki kural uyumlu (guard yalnız 15 sn içinde 4 özdeş çağrıyı keser); Sleax testte gözlemlesin |
-| O11 | Gizlilik/testler: sesli akış (`dispatch_voice`), Tauri arayüzü ve sihirbaz için otomatik test yok | `vyra-app` | Orta | Faz 6'da arayüz/ses için sözleşme testleri; GUI testleri Sleax'ta |
+| # | Bulgu | Durum |
+| --- | --- | --- |
+| O1 | `system(shutdown/reboot, confirmed=true)`: onayı modelin kendisi gönderebiliyordu | **Kapandı.** `confirmed` yok sayılır; `sysops::power` yalnız bekleyen istek yazar (`data_dir/confirm/pending.txt`, 60 sn, 0600); uygulama kart gösterir; onay ≤700 ms önce gelen **fiziksel sol tuş basışı** ister (sanal aygıt, fare hareketi, klavye onaylayamaz; izleyici yoksa kapalı). Bekleme boyunca MCP giriş araçları reddedilir. Canlı: sentetik tıklama reddedildi, Reddet çalıştı, sahte `systemctl` günlüğü boş kaldı. Doğrulanamayan: gerçek fiziksel tıklamayla onay yolu (Sleax elle denesin) |
+| O2 | `install_client` `curl \| bash` / `irm \| iex` | **Kapandı (seçenek a).** Betik dosyaya iner, URL + boyut + SHA-256 gösterilir, kullanıcı onaylayınca özet yeniden doğrulanıp o dosya çalışır. Üreticiler özet yayımlamadığı için sabitleme yok, onay kullanıcıda. Gerçek claude.ai betiğiyle ağ testi geçti |
+| O3 | Windows `focus.rs` `-like '*{t}*'` joker etkisi | Açık, düşük; Windows doğrulanınca |
+| O4 | `kwin-act.js` sabit dosya adı yarışı | **Kapandı.** `ACT_LOCK` yazma/yükleme/kaldırmayı serileştirir |
+| O5 | `main.rs` tek dosya, `dispatch_voice` uzun | Bkz. §A.3 Faz 6 |
+| O6 | `.lock().unwrap()` zehirlenmesi | **Kapandı** (plandan sapma: yalnız uzun yaşayan iş parçacıkları yerine toplu `lock_safe` değişimi; mekanik ve derleyici doğrulamalı) |
+| O7 | macOS/Windows donanımda doğrulanmadı | Açık. CI yalnız derler, çalıştırmaz; Sleax/topluluk doğrulaması gerek |
+| O8 | MSRV yok | **Kapandı.** `rust-version = "1.94"` (tauri-plugin-* ister), 1.94.1 ile `cargo check` ve CI `msrv` işi geçti |
+| O9 | `app` verilmezse yalnız `focus_ok` | **Kapandı.** `focus::verdict` hiç gözlem yoksa ya da odak değiştiyse yazmayı reddediyor (doğrulandı, ek kod gerekmedi) |
+| O10 | "ASLA 'zaten yaptım' deme" kuralı ile RepeatGuard | Uyumlu; 15 sn içinde 4 özdeş eylemi keser |
+| O11 | Ses/arayüz/sihirbaz için test yok | Kısmen: mikrofon kurtarma (birim + canlı), onay kartı (birim + canlı), Durdur (canlı). `dispatch_voice` karakterizasyon testi yok |
 
 ### A.3 Faz durumu
 
@@ -72,10 +72,32 @@ Denetim yöntemi: `clippy`, `cargo fmt --check`, `cargo test`, grep taramaları,
 | --- | --- |
 | Biçim (rustfmt) | **Tamam** |
 | 0 (ACP, güvenilmeyen içerik, belge) | **Tamam**, testli |
-| 1 (runtime.lock, RepeatGuard, `kill_app`/betik sertleştirme, CI, duman testi) | **Tamam**, testli. ProgressGuard ve "yield'de basılı girdi bırakma" doğrulaması henüz yapılmadı |
-| 2 (fiziksel onay kapısı) | Sırada (önce O2 kararı ve §7 soruları) |
-| 3–5 | Bekliyor |
-| 6 (yeniden yapılandırma) | Bekliyor |
+| 1 (runtime.lock, RepeatGuard, `kill_app`/betik sertleştirme, CI, duman testi) | **Tamam**, testli |
+| 2 (fiziksel onay kapısı, kurulum akışı, `doctor`) | **Tamam**, canlı testli |
+| 4 (ProgressGuard, gözlem kimliği + `since`, Durdur'un uçuştaki eylemi kesmesi, mikrofon kurtarma, tur süre sınırı, yakalama dışlama) | **Tamam**, canlı testli |
+| 3, 5 | Bilerek yapılmadı (§A.4) |
+| 6 (`main.rs` bölme) | Ertelendi: saf taşıma, davranış değişimi yok; ayrı iş olarak yapılacak (bkz. ROADMAP) |
+
+### A.4 Karar defteri: DeskDive'ın daha iyi yaptığı ve Vyra'nın önde olduğu yerler
+
+**Alınanlar:** tek yazıcı kilidi (`runtime.lock`), fiziksel onay, tekrar/ilerleme koruması, gözlem kimliği + `since`, RAII ile girdi bırakma (hata anında tuşlar ters sırayla bırakılır), `doctor`, Durdur'un uçuştaki eylemi kesmesi, ses cihazı kurtarma, eylem başına süre sınırı (burada tur başına 10 dk), kendi arayüzünü yakalamadan çıkarma.
+
+**Alınmayanlar ve nedenleri:**
+
+| Konu | Karar | Neden |
+| --- | --- | --- |
+| Kapalı IPC kümesi olan daemon | Alınmadı | stdio + jeton kapısı bu kullanım için yeterli; daemon ek saldırı yüzeyi |
+| Bulut gerçek zamanlı ses (Gemini Live vb.) | Alınmadı | "Her şey ücretsiz" kuralına aykırı; yerel whisper + VAD + uyandırma kelimesi önde |
+| Sondalanan oturum algılama (`session.rs`) | Alınmadı | Desteklenen hedef KDE Wayland; `vyra-mcp doctor` oturumu raporluyor |
+| Kodda "risk tabanı" (yıkıcı tuşlarda inceleme) | Alınmadı | Onay kartı şu an yalnız kapat/yeniden başlat taşıyor; genelleştirmek ayrı tasarım. Şimdilik istem düzeyi kural |
+| Gözleme bağlı koordinat tıklaması | Alınmadı | Model kimliği nadiren geçirirse zayıf kalır |
+| macOS/Windows ProgressGuard ve fiziksel basış izleyici | Yapılmadı | Donanım yok; macOS/Windows onayı hareket/dokunuşa düşer (daha zayıf, doğrulanmadı) |
+| DryRun/Guide kipleri (Faz 5) | Alınmadı | Vyra'nın kullanım biçiminde karşılığı yok |
+| HUD'u yakalama için gizleme | Farklı yol | DeskDive HUD'u gizler; Vyra `excludeFromCapture` kullanır. KWin 6.8.4'te çalıştığı canlı görüldü |
+
+**Vyra'nın önde olduğu yerler:** yerel STT, AT-SPI ağacı, aşama-1 sıfır modelli eylem, ajan izolasyonu, görsel cila. **Kasıtlı fark:** `kill_app` önce KWin pencere kapatma yolunu dener.
+
+**Bilinen sınırlar:** ProgressGuard artık odak penceresinin bölgesini izler; odak penceresi görüntüyle yeterince kesişmezse tüm monitöre düşer. Dokunmatik yüzey tıklaması da fiziksel sayılır (sanal olmayan, BTN_LEFT'li her aygıt). `live_body.py` kaldırıldı (`live_e2e.py` kapsıyor).
 
 ## 1. DeskDive mimarisinin tam analizi
 
