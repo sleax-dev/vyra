@@ -42,3 +42,10 @@ fn apply(win: &tauri::WebviewWindow, x: i32, y: i32, w: i32, h: i32, r: i32) {
     gtk_win.input_shape_combine_region(Some(&region));
     gdk_win.input_shape_combine_region(&region, 0, 0);
 }
+
+/// Pencere içi mantıksal nokta, son bildirilen panel şeklinin içinde mi (köşe yuvarlaklığı yok sayılır).
+pub fn contains(px: f64, py: f64) -> bool {
+    LAST.lock_safe().is_some_and(|(x, y, w, h, _)| {
+        px >= f64::from(x) && px < f64::from(x + w) && py >= f64::from(y) && py < f64::from(y + h)
+    })
+}

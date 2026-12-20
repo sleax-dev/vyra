@@ -5,6 +5,7 @@ All notable changes to **Vyra** are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **Pill collapses back to idle:** an opened, empty "Bir şey iste…" field no longer stays open after the pointer leaves. WebKit does not always deliver `pointerleave`, which kept the pill "hovered" forever; the app now checks the real pointer position (`pointer_over_pill`, from KWin) and collapses ~1.5 s after leaving (5 s of inactivity when opened by keyboard, immediately on window blur). A field with typed text stays open. New `scripts/live_pill_collapse.py`.
 - **Pill no longer swallows clicks around itself (Linux/Wayland):** the pill window is a fixed 460 px wide (up to 340 px tall) while the idle pill is 132 px, and its transparent part blocked the app underneath (title bars, tabs). The input region now follows the pill's real rounded shape, independent of the glass blur, and is restored after every resize and show. New `scripts/live_pill_click.py` checks corner pass-through, the pill body and a control point.
 
 ## [0.2.0] — 2026-12-20

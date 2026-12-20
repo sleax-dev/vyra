@@ -1529,6 +1529,26 @@ fn fit_pill(app: tauri::AppHandle, height: f64) {
     }
 }
 
+/// İmleç gerçekten panelin görünen şeklinin üstünde mi? WebKit, panelden çıkıldığında `pointerleave`'i her zaman
+/// göndermiyor (panel "üstünde" sanılıp açık kalıyordu); KWin'in bildirdiği gerçek konuma bakılır.
+/// Bilinmiyorsa (KDE dışı, konum yok) `None`: arayüz kendi olaylarına güvenir.
+#[tauri::command]
+fn pointer_over_pill() -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        let (cx, cy) = vyra_core::cursor_fx::read_cursor_pos()?;
+        let win = vyra_core::focus::read_windows()
+            .into_iter()
+            .find(|w| w.class == "vyra-app" && w.w < 600)?;
+        Some(input_region::contains(
+            f64::from(cx - win.x),
+            f64::from(cy - win.y),
+        ))
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 #[tauri::command]
 fn hide_pill(app: tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("pill") {
@@ -1731,6 +1751,7 @@ fn main() {
             stop,
             confirm_card::confirm_answer,
             open_settings,
+            pointer_over_pill,
             hide_pill,
             fit_pill,
             pill_shape,

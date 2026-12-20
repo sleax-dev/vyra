@@ -166,16 +166,38 @@ function arm() {
   const dur = st.err ? 5000 : Math.min(7500, 2600 + st.text.length * 24);
   clearT = setTimeout(() => { st.seen = true; st.err = false; render(); }, dur);
 }
-let hovering = false, hoverT;
+let hovering = false, hoverT, lastAct = Date.now();
 pill.addEventListener("pointerenter", () => {
   hovering = true; clearTimeout(clearT); clearTimeout(hoverT);
   hoverT = setTimeout(() => { if (!st.open) { st.open = true; render(); } }, 90);
 });
-pill.addEventListener("pointerleave", () => {
+function leave() {
   hovering = false; clearTimeout(hoverT); arm();
+  lastAct = Math.min(lastAct, Date.now() - 3500); // fareyle ayrılınca ~1,5 sn sonra küçül (klavyeyle açılınca 5 sn)
   hoverT = setTimeout(() => { if (document.activeElement !== txt && !txt.value) { st.open = false; render(); } }, 220);
-});
+}
+pill.addEventListener("pointerleave", leave);
+/* `pointerleave` her zaman gelmez: imleç panelden çıkınca "üstünde" sanılıp açık kalmasın diye gerçek konumla doğrulanır. */
+setInterval(async () => {
+  if (!hovering) return;
+  const over = await invoke("pointer_over_pill").catch(() => null);
+  if (over === false) leave();
+}, 400);
 txt.addEventListener("blur", () => { if (!hovering && !txt.value) { st.open = false; render(); } });
+
+/* Boşta kalan açık alan geri küçülür: üstünde değilsek, yazı yoksa ve bir süredir dokunulmadıysa (klavyeyle
+   açıldıysa yazmaya başlamak için 5 sn tanınır). Alan odaktayken imleç çekilince ya da pencere odağı gidince de
+   (blur her zaman gelmeyebilir) açık kalmaz. */
+const touch = () => { lastAct = Date.now(); };
+for (const ev of ["keydown", "input", "pointermove", "pointerenter", "pointerleave"]) pill.addEventListener(ev, touch);
+txt.addEventListener("focus", touch);
+function collapse() {
+  if (hovering || txt.value || st.ask || st.working) return;
+  if (!st.open && document.activeElement !== txt) return;
+  st.open = false; txt.blur(); render();
+}
+window.addEventListener("blur", () => setTimeout(collapse, 150));
+setInterval(() => { if (Date.now() - lastAct > 5000) collapse(); }, 1000);
 
 /* canlı dalga formu: mikrofon seviyesinin kayan geçmişi */
 const N = 48, hist = new Array(N).fill(0);
@@ -225,10 +247,10 @@ function ear() {
 /* Odak yalnız kullanıcı panele dokununca yazı alanına gelir; yanıt geldiğinde başka uygulamada yazarken klavye çalınmaz. */
 pill.addEventListener("pointerdown", (e) => {
   if (e.target.closest("button, input, #reply")) return;
-  if (mode() === "idle" || mode() === "field") { st.open = true; render(); setTimeout(() => txt.focus(), 0); }
+  if (mode() === "idle" || mode() === "field") { st.open = true; touch(); render(); setTimeout(() => txt.focus(), 0); }
 });
 /* Ctrl+Space ile açılınca yazı alanı hazır olsun. */
-listen("pill-focus", () => { st.open = true; render(); setTimeout(() => txt.focus(), 0); });
+listen("pill-focus", () => { st.open = true; touch(); render(); setTimeout(() => txt.focus(), 0); });
 pill.addEventListener("submit", async (e) => {
   e.preventDefault();
   const t = txt.value.trim();
