@@ -158,4 +158,20 @@ mod tests {
         assert!(err.contains("değişmiş"), "{err}");
         assert!(!iz.exists(), "özet uyuşmazken betik çalışmamalı");
     }
+
+    /// Ağ gerektirir: `cargo test -p vyra-app -- --ignored`. Betiği indirir (ÇALIŞTIRMAZ) ve özetini doğrular.
+    #[test]
+    #[ignore]
+    fn gercek_adresten_indirir_ve_calistirmaz() {
+        let d = std::env::temp_dir().join(format!("vyra-inst-net-{}", vyra_core::ipc::new_token()));
+        let pre = prepare(&d, "claude")
+            .unwrap()
+            .expect("claude betikle kurulur");
+        assert_eq!(pre.sha256.len(), 64);
+        assert!(pre.head.starts_with("#!"), "{}", pre.head);
+        assert_eq!(
+            vyra_setup::download::sha256_hex(&fs::read(path(&d, "claude")).unwrap()),
+            pre.sha256
+        );
+    }
 }
