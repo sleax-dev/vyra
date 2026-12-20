@@ -78,7 +78,7 @@ Denetim yöntemi: `clippy`, `cargo fmt --check`, `cargo test`, grep taramaları,
 | 4 (`doctor` + `connect/disconnect`) | **Kısmen.** `vyra-mcp doctor [--json]` var. **Yok:** `connect/disconnect` komutları (istemci bağlama sihirbazda yapılıyor) |
 | 5 (`dry_run`/`guide`) | Bilerek yapılmadı (§A.4) |
 | Plan dışı, denetimde eklendi | Durdur'un uçuştaki eylemi kesmesi, girdilerin hata anında bırakılması, mikrofon kurtarma, tur süre sınırı (10 dk), kendi arayüzünü yakalamadan çıkarma |
-| 6 (`main.rs` bölme) | Ertelendi: saf taşıma, davranış değişimi yok; ayrı iş olarak yapılacak (bkz. ROADMAP) |
+| 6 (`main.rs` bölme) | **Kısmen.** Sihirbaz/istemci komutları `wizard.rs`, hafıza/geçmiş komutları `memory_cmds.rs` (saf taşıma, 2196 → 1908 satır). Tray, imleç efekti ve `dispatch_voice` yerinde; karakterizasyon testi olmadan taşınmadı |
 
 ### A.4 Karar defteri: DeskDive'ın daha iyi yaptığı ve Vyra'nın önde olduğu yerler
 

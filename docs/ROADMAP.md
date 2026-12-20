@@ -18,7 +18,7 @@
 
 ## Next Milestones (`v0.3`)
 
-- [ ] Split `crates/vyra-app/src/main.rs` (~2300 lines) into modules as a pure move (no behaviour change), `dispatch_voice` last
+- [ ] Keep splitting `crates/vyra-app/src/main.rs` (wizard and memory commands are out; tray, overlay/FX and `dispatch_voice` remain), pure moves only
 
 - [ ] Native macOS & Windows hardware verification and signed installer packages (`.dmg` / `.msi`)
 - [ ] Built-in acoustic echo cancellation (PipeWire `libspa-aec-webrtc` on Linux; native AEC on macOS/Windows) for speaker playback during always-listen mode
