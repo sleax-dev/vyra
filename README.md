@@ -96,6 +96,19 @@ cargo build --release -p vyra-app -p vyra-mcp
 ```
 See **[docs/INSTALL.md](docs/INSTALL.md)** for full OS dependencies and permissions.
 
+## Use Vyra's tools from your own AI client
+
+`vyra-mcp` is a standard stdio MCP server, so it also works without the app:
+
+```bash
+vyra-mcp connect --list              # gemini, qwen, opencode, cursor, claude
+vyra-mcp connect gemini              # shows what it would change
+vyra-mcp connect gemini --yes        # backs up the config, adds only the `vyra` entry
+vyra-mcp disconnect gemini --yes     # removes only the `vyra` entry
+vyra-mcp doctor                      # readiness check (uinput, input group, AT-SPI, ...)
+vyra-mcp --dry-run                   # server mode where nothing is executed: try a new client safely
+```
+
 ## Documentation
 
 | Document | Description |

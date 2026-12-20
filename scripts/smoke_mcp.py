@@ -106,4 +106,29 @@ ok(not r.get("isError") and not r["content"][0]["text"].startswith("DRY RUN"), "
 r = qtool("memory", action="list")
 ok(not r["content"][0]["text"].startswith("DRY RUN"), "--dry-run: memory list gerçekten çalıştı")
 q.stdin.close()
-print("duman testi (dry-run dahil) geçti")
+
+
+# connect/disconnect: sahte HOME'da; --yes olmadan yazmaz, --yes ile yedekli yazar, yalnız `vyra` anahtarını siler.
+home = tempfile.mkdtemp(prefix="vyra-smoke-home-")
+gem = f"{home}/.gemini/settings.json"
+def cli(*a):
+    r = subprocess.run(["target/debug/vyra-mcp", *a], capture_output=True, text=True, env={"HOME": home, "PATH": "/usr/bin"})
+    return r.returncode, r.stdout + r.stderr
+os.makedirs(f"{home}/.gemini"); open(gem, "w").write('{"theme": "x", "mcpServers": {"baska": {"command": "y"}}}')
+c, o = cli("connect", "gemini")
+ok(c == 0 and "--yes" in o and "vyra" not in open(gem).read(), "connect (--yes yok): yalnız plan gösterdi, dosya değişmedi")
+c, o = cli("connect", "gemini", "--yes")
+cfg = json.load(open(gem))
+ok(c == 0 and cfg["mcpServers"]["vyra"]["command"].endswith("vyra-mcp") and cfg["mcpServers"]["baska"]["command"] == "y" and cfg["theme"] == "x",
+   "connect --yes: vyra eklendi, diğer girişler ve ayarlar korundu")
+ok(len(glob.glob(f"{gem}.vyra-yedek-*")) == 1, "connect --yes: yedek alındı")
+ok("zaten ekli" in cli("connect", "gemini", "--yes")[1], "connect ikinci kez: değişiklik yok")
+c, o = cli("disconnect", "gemini", "--yes")
+cfg = json.load(open(gem))
+ok(c == 0 and "vyra" not in cfg["mcpServers"] and cfg["mcpServers"]["baska"]["command"] == "y", "disconnect --yes: yalnız vyra çıkarıldı")
+open(gem, "w").write("{ // yorumlu\n}")
+c, o = cli("connect", "gemini", "--yes")
+ok(c == 1 and open(gem).read() == "{ // yorumlu\n}", "yorumlu JSON reddedildi, dosya ezilmedi")
+ok(cli("connect", "yok-istemci")[0] == 2, "bilinmeyen istemci: kullanım hatası (2)")
+ok(not os.path.exists(f"{home}/.local"), "connect veri dizini oluşturmadı")
+print("duman testi (connect dahil) geçti")

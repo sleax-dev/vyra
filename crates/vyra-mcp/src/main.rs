@@ -4,6 +4,7 @@
 //! Söz girişi: yerel jetonlu kapı (`vyra_core::ipc`).
 use vyra_core::LockExt;
 mod code;
+mod connect;
 use std::{sync::Arc, time::Duration};
 
 use rmcp::{
@@ -1607,6 +1608,12 @@ async fn main() -> anyhow::Result<()> {
             println!("{}", vyra_core::doctor::render(&checks));
         }
         std::process::exit(i32::from(!checks.iter().all(|c| c.ok)));
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("connect" | "disconnect")
+    ) {
+        std::process::exit(connect::run(&args));
     }
     vyra_core::ipc::secure_data_dir();
     let inbox = Arc::new(Inbox::default());

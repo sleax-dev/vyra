@@ -75,8 +75,8 @@ Denetim yöntemi: `clippy`, `cargo fmt --check`, `cargo test`, grep taramaları,
 | 1 (runtime.lock, RepeatGuard, `kill_app`/betik sertleştirme, CI, duman testi) | **Tamam**, testli |
 | 2 (fiziksel onay kapısı, kurulum akışı, `doctor`) | **Tamam**, canlı testli |
 | 3 (zarf + gözlem kimliği) | **Kısmen.** `screenshot` gözlem kimliği ve `since` (değişmeyen görüntü gönderilmez) var, ProgressGuard dahil. **Yok:** bayat `observation_id` ile koordinat tıklamasını reddetme (§A.4: model kimliği nadiren geçirirse zayıf) |
-| 4 (`doctor` + `connect/disconnect`) | **Kısmen.** `vyra-mcp doctor [--json]` var. **Yok:** `connect/disconnect` komutları (istemci bağlama sihirbazda yapılıyor) |
-| 5 (`dry_run`/`guide`) | Bilerek yapılmadı (§A.4) |
+| 4 (`doctor` + `connect/disconnect`) | **Tamam (v0.2.2).** `vyra-mcp doctor [--json]`; `vyra-mcp connect|disconnect <gemini\|qwen\|opencode\|cursor\|claude> [--yes]`: varsayılan yalnız plan gösterir, `--yes` yedekli yazar, yalnız `vyra` anahtarına dokunur, yorumlu JSON'u ezmez; Claude Code için kendi `claude mcp` komutu. Sahte HOME ile duman testi |
+| 5 (`dry_run`/`guide`) | **`dry_run` tamam (v0.2.2)**: `vyra-mcp --dry-run` (ya da `VYRA_DRY_RUN=1`) yan etkili araçlara "yapılmadı" notu döner; salt-okunur eylemler çalışır; kapatma kartı açılmaz, masaüstü kilidi alınmaz. **`guide` yapılmadı**: DeskDive'da ekrana işaretleme katmanına dayanır, Vyra'da böyle bir katman yok; katman gelirse (ROADMAP) yeniden ele alınır |
 | Plan dışı, denetimde eklendi | Durdur'un uçuştaki eylemi kesmesi, girdilerin hata anında bırakılması, mikrofon kurtarma, tur süre sınırı (10 dk), kendi arayüzünü yakalamadan çıkarma |
 | 6 (`main.rs` bölme) | **Kısmen.** Sihirbaz/istemci komutları `wizard.rs`, hafıza/geçmiş komutları `memory_cmds.rs` (saf taşıma, 2196 → 1908 satır). Tray, imleç efekti ve `dispatch_voice` yerinde; karakterizasyon testi olmadan taşınmadı |
 

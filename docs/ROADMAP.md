@@ -23,9 +23,8 @@
 ## Next Milestones (`v0.3`)
 
 - [ ] **Code-level gate for destructive actions** (today only `shutdown`/`reboot` are enforced in code; the rest relies on the system prompt). Scope follows the owner's rule: gate permanent deletion (Shift+Delete, `rm`/`shred`/`del` typed into a terminal, "delete permanently" labels), payments/purchases and sudo/password prompts; do **not** gate sending messages or Enter. Needs the confirmation card generalized: the pending request must carry the action and the MCP call must block, then resume or fail after the decision
-- [ ] `vyra-mcp` unit tests for the safety guards: key blocklist, coordinate bounds, input blocked while a confirmation is pending, repeat-guard key, read-only tool set
 - [ ] Replace the unmaintained `zbus` family (`zbus_names`, `zvariant*`, RUSTSEC-2026-0370/0371/0372) and `chrono` (RUSTSEC-2026-0543); `cargo audit` reports no vulnerabilities today
-- [ ] `dry_run` / `guide` execution modes and a `connect` / `disconnect` command
+- [ ] `guide` mode (input off, only on-screen annotations) once Vyra has an annotation layer; `dry_run` and `connect` shipped in the next release
 - [ ] Hand-test of the approval card with a real physical click (cannot be automated), then macOS/Windows hardware checks
 
 - [ ] Keep splitting `crates/vyra-app/src/main.rs` (wizard and memory commands are out; tray, overlay/FX and `dispatch_voice` remain), pure moves only

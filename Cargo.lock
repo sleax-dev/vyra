@@ -4713,6 +4713,7 @@ dependencies = [
  "tokio",
  "vyra-body",
  "vyra-core",
+ "vyra-setup",
 ]
 
 [[package]]

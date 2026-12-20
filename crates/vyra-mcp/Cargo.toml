@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 vyra-core = { path = "../vyra-core" }
+vyra-setup = { path = "../vyra-setup" }
 rmcp = { version = "3.15.0", features = ["transport-io", "schemars"] }
 serde = { version = "1.0.230", features = ["derive"] }
 tokio = { version = "1.54.2", features = ["full"] }
