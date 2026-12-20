@@ -252,10 +252,13 @@ fn need_name(text: &str, was_engaged: bool) -> Option<&'static str> {
         return Some("mikrofon hep açık, isimle seslenilmedi");
     }
     // "dur/hayır" yalnız iş sürerken geçer: boştayken videodaki "No, ..." yeni istek olurdu.
-    if vyra_core::media::intent(text).is_some() || (crate::interrupt(text).is_some() && crate::is_busy_now()) {
+    if vyra_core::media::intent(text).is_some()
+        || (crate::interrupt(text).is_some() && crate::is_busy_now())
+    {
         return None;
     }
-    vyra_core::media::playing().then_some("medya çalıyor, isimle seslenilmedi (hoparlör sesi olabilir)")
+    vyra_core::media::playing()
+        .then_some("medya çalıyor, isimle seslenilmedi (hoparlör sesi olabilir)")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -287,9 +290,9 @@ fn addressed_with(text: &str, wake: &str) -> Option<Addressed> {
     const HEY: &[&str] = &["hey", "hei", "hi", "ey", "hay", "hej", "key", "kay"];
     const NOT: &[&str] = &[
         "veda", "vida", "bira", "sira", "dira", "fira", "vize", "kira", "tura", "vura", "yara",
-        "zira", "vere", "viral", "verir", "verdi", "veya", "veri", "very", "sera", "hera",
-        "vara", "viran", "viraj", "virus", "vergi", "verem", "verim", "verme", "verin",
-        "verip", "veren", "varan", "vary", "viya", "kura", "sura", "bura",
+        "zira", "vere", "viral", "verir", "verdi", "veya", "veri", "very", "sera", "hera", "vara",
+        "viran", "viraj", "virus", "vergi", "verem", "verim", "verme", "verin", "verip", "veren",
+        "varan", "vary", "viya", "kura", "sura", "bura",
     ];
     let fold = vyra_core::launch::fold;
     let is_hey = |fw: &str| HEY.contains(&fw);
@@ -333,7 +336,10 @@ fn addressed_with(text: &str, wake: &str) -> Option<Addressed> {
             return true;
         }
         // Uzun kelimelerde veya "Hey ..." arkasında 1 harf Whisper yazım hatasına izin ver.
-        if (tlen >= 6 || (after_hey && tlen >= 4)) && flen.abs_diff(tlen) <= 1 && edits(fw, target) <= 1 {
+        if (tlen >= 6 || (after_hey && tlen >= 4))
+            && flen.abs_diff(tlen) <= 1
+            && edits(fw, target) <= 1
+        {
             return true;
         }
         // 4–5 harfli tek kelimelik özel uyanma sözlerinde (örn. "Cano") Whisper fonetik yazım kaymalarını yakala:
@@ -341,9 +347,9 @@ fn addressed_with(text: &str, wake: &str) -> Option<Addressed> {
         // "Pano", "Sana", "Bana", "Tane", "Canım", "Can" gibi alakasız kelimeler RED edilir!
         if tlen >= 4 && explicit_pos && flen == tlen && edits(fw, target) == 1 {
             const COMMON_NON_WAKE: &[&str] = &[
-                "canim", "canin", "cani", "canli", "pano", "sana", "bana", "dana", "tane",
-                "kane", "fani", "hani", "yani", "mani", "tani", "yano", "mano", "nano",
-                "kamo", "camo", "kado", "sado", "bado", "vado", "kalo", "malo", "salo",
+                "canim", "canin", "cani", "canli", "pano", "sana", "bana", "dana", "tane", "kane",
+                "fani", "hani", "yani", "mani", "tani", "yano", "mano", "nano", "kamo", "camo",
+                "kado", "sado", "bado", "vado", "kalo", "malo", "salo",
             ];
             if !COMMON_NON_WAKE.contains(&fw) && phonetic_close(fw, target) {
                 return true;
@@ -472,7 +478,8 @@ fn addressed_with(text: &str, wake: &str) -> Option<Addressed> {
                         .skip(cut_chars)
                         .collect::<String>()
                         .trim_start_matches(|c: char| {
-                            c.is_whitespace() || matches!(c, ',' | '.' | '!' | '?' | '-' | ':' | '、' | '。')
+                            c.is_whitespace()
+                                || matches!(c, ',' | '.' | '!' | '?' | '-' | ':' | '、' | '。')
                         })
                         .to_string();
                     if after.chars().filter(|c| c.is_alphanumeric()).count() >= 2 {
@@ -573,7 +580,11 @@ fn edits(a: &str, b: &str) -> usize {
     for (i, ca) in a.iter().enumerate() {
         let mut cur = vec![i + 1];
         for (j, cb) in b.iter().enumerate() {
-            cur.push((prev[j] + (ca != cb) as usize).min(prev[j + 1] + 1).min(cur[j] + 1));
+            cur.push(
+                (prev[j] + (ca != cb) as usize)
+                    .min(prev[j + 1] + 1)
+                    .min(cur[j] + 1),
+            );
         }
         prev = cur;
     }
@@ -612,11 +623,43 @@ fn grace(parts: &[String]) -> Duration {
 fn grace_with(parts: &[String], wake: &str) -> Duration {
     const OPEN: &[&str] = &[
         // Bağlaçlar / yarım kalan ifadeler
-        "ve", "ama", "fakat", "sonra", "ardından", "ile", "için", "de", "da", "bir", "şunu", "bunu", "şuna",
-        "buna", "and", "then", "but", "or", "the", "to", "a",
+        "ve",
+        "ama",
+        "fakat",
+        "sonra",
+        "ardından",
+        "ile",
+        "için",
+        "de",
+        "da",
+        "bir",
+        "şunu",
+        "bunu",
+        "şuna",
+        "buna",
+        "and",
+        "then",
+        "but",
+        "or",
+        "the",
+        "to",
+        "a",
         // Fiilsiz nesne/tamlayan ile biten yarım cümleler ("Müziğin sesini..." + "biraz kıs")
-        "sesini", "sesi", "müziği", "müziğin", "videoyu", "videonun", "şarkıyı", "şarkının",
-        "ekranı", "pencereyi", "profilini", "sekmeyi", "spotify", "youtube", "discord",
+        "sesini",
+        "sesi",
+        "müziği",
+        "müziğin",
+        "videoyu",
+        "videonun",
+        "şarkıyı",
+        "şarkının",
+        "ekranı",
+        "pencereyi",
+        "profilini",
+        "sekmeyi",
+        "spotify",
+        "youtube",
+        "discord",
     ];
     let raw = parts.join(" ");
     // İsim ("Hey Vyra." / "Cano.") kelimeleri uzunluk hesabını şişirmesin; yalnız isim dendiyse devamını bekle.
@@ -639,7 +682,13 @@ fn grace_with(parts: &[String], wake: &str) -> Duration {
             || vyra_core::desktop::intent(&t).is_some()
             || vyra_core::launch::open_intent(&t).is_some()
             || vyra_core::clock::answer(&t).is_some());
-    Duration::from_millis(if command { 200 } else if closed && words >= 3 { 450 } else { 1300 })
+    Duration::from_millis(if command {
+        200
+    } else if closed && words >= 3 {
+        450
+    } else {
+        1300
+    })
 }
 
 /// Birleştirme kuralları (saf, test edilebilir): cümleler birikir, devamı gelirse bekleme iptal olur,
@@ -761,7 +810,9 @@ fn assemble(
     let stt = load_model(&st.stt, model);
     let gate = load_gate(&st.gate);
     if gate.is_none() {
-        eprintln!("[vyra] ses algılama modeli yok: yalnız enerji kapısı ve Whisper süzgeci çalışıyor");
+        eprintln!(
+            "[vyra] ses algılama modeli yok: yalnız enerji kapısı ve Whisper süzgeci çalışıyor"
+        );
     }
     let mut m = Merge::default();
     // Kullanıcının mikrofona yakın konuşma seviyesi (anlaşılan cümlelerden öğrenilir).
@@ -807,7 +858,9 @@ fn assemble(
                                 engage_notify(&app, Duration::from_secs(15));
                                 let _ = app.emit("voice-wake", 15_000u64);
                                 if std::env::var_os("VYRA_LOG").is_some() {
-                                    eprintln!("[vyra] uyanma sözü alındı, komut bekleniyor: {text:?}");
+                                    eprintln!(
+                                        "[vyra] uyanma sözü alındı, komut bekleniyor: {text:?}"
+                                    );
                                 }
                                 continue;
                             }
@@ -860,16 +913,22 @@ fn assemble(
                     let st = app.state::<App>();
                     // Söylerken ön-yürütme bu cümlenin tamamını zaten bitirdiyse ajanı hiç çağırma (0 jeton!).
                     if let Some((ref pre_cmd, ref pre_reply)) = did_pre {
-                        let same_only = vyra_core::desktop::extract_safe_prefix(&text)
-                            .is_some_and(|(cmd, done)| {
-                                done && vyra_core::launch::fold(&cmd) == vyra_core::launch::fold(pre_cmd)
-                            });
+                        let same_only = vyra_core::desktop::extract_safe_prefix(&text).is_some_and(
+                            |(cmd, done)| {
+                                done && vyra_core::launch::fold(&cmd)
+                                    == vyra_core::launch::fold(pre_cmd)
+                            },
+                        );
                         if same_only {
                             vyra_core::history::add(&text, pre_reply, "local");
                             let _ = app.emit("history-changed", ());
                             st.push_note(format!("\"{text}\" → {pre_reply}"));
-                            engage_notify(&app, Duration::from_secs(Settings::load().followup_secs as u64));
-                            let _ = app.emit("pill-state", json!({"state": "idle", "label": pre_reply}));
+                            engage_notify(
+                                &app,
+                                Duration::from_secs(Settings::load().followup_secs as u64),
+                            );
+                            let _ = app
+                                .emit("pill-state", json!({"state": "idle", "label": pre_reply}));
                             continue;
                         }
                         st.push_note(format!("already done while user was speaking: {pre_reply}"));
@@ -899,7 +958,9 @@ fn assemble(
         match msg {
             Msg::Resume => early = None,
             Msg::Pause(pcm) => {
-                let (Ok(t), true) = (&stt, last_cost < EARLY_MAX) else { continue };
+                let (Ok(t), true) = (&stt, last_cost < EARLY_MAX) else {
+                    continue;
+                };
                 if !voice.near(peak(&pcm)) {
                     continue;
                 }
@@ -913,7 +974,7 @@ fn assemble(
                 early = None;
                 let fresh = m.parts.is_empty();
                 m.start(); // devam ediyor: bekleyen metin yeni cümleyle birleşecek
-                // Süre ASLA uzatılmaz; yalnız cümle başlarken süre hâlâ açıksa bu tek cümle bitene dek korunur.
+                           // Süre ASLA uzatılmaz; yalnız cümle başlarken süre hâlâ açıksa bu tek cümle bitene dek korunur.
                 if fresh {
                     engaged_turn_at = engaged().then(Instant::now);
                 }
@@ -975,8 +1036,16 @@ fn assemble(
                     (None, Err(e)) => Err(e.clone()),
                 };
                 if std::env::var_os("VYRA_LOG").is_some() {
-                    let how = if was_early { "erken çeviri hazırdı" } else { "çevrildi" };
-                    eprintln!("[vyra] {:.1}s ses → {} ms ({how}): {heard:?}", pcm.len() as f32 / 16000.0, t0.elapsed().as_millis());
+                    let how = if was_early {
+                        "erken çeviri hazırdı"
+                    } else {
+                        "çevrildi"
+                    };
+                    eprintln!(
+                        "[vyra] {:.1}s ses → {} ms ({how}): {heard:?}",
+                        pcm.len() as f32 / 16000.0,
+                        t0.elapsed().as_millis()
+                    );
                 }
                 if crate::epoch(&app) != e0 {
                     m = Merge::default(); // yazıya çevrilirken Durdur'a basıldı: at
@@ -1003,8 +1072,12 @@ fn assemble(
                                 _ => None,
                             };
                             if let Some(body) = cmd_body {
-                                if let Some((safe_cmd, _)) = vyra_core::desktop::extract_safe_prefix(&body) {
-                                    if let Some(reply) = vyra_core::desktop::run_safe_prefix(&safe_cmd) {
+                                if let Some((safe_cmd, _)) =
+                                    vyra_core::desktop::extract_safe_prefix(&body)
+                                {
+                                    if let Some(reply) =
+                                        vyra_core::desktop::run_safe_prefix(&safe_cmd)
+                                    {
                                         if std::env::var_os("VYRA_LOG").is_some() {
                                             eprintln!("[vyra] söylerken ön-yürütüldü (0 jeton): {safe_cmd:?} → {reply:?}");
                                         }
@@ -1104,7 +1177,10 @@ pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
                     }
                 }
             }
-            if last_active.elapsed() > IDLE_END && !crate::is_busy(&a) && !Settings::load().always_listen {
+            if last_active.elapsed() > IDLE_END
+                && !crate::is_busy(&a)
+                && !Settings::load().always_listen
+            {
                 // Sessiz kalan oturumu kapat; panel bunu gösterir.
                 let st = a.state::<App>();
                 st.voice.lock().unwrap().take();
@@ -1159,7 +1235,11 @@ mod tests {
         assert_eq!(g("Şunu yap,"), 1300);
         assert_eq!(g("Aç."), 1300, "tek kelime: devamı olabilir");
         assert_eq!(g("Sonra da, ve."), 1300);
-        assert_eq!(g("Hey Veyra. Müziğin sesini."), 1300, "isim çıkarılınca yarım nesne, kesilmez");
+        assert_eq!(
+            g("Hey Veyra. Müziğin sesini."),
+            1300,
+            "isim çıkarılınca yarım nesne, kesilmez"
+        );
         assert_eq!(g("Hey Vyra."), 1200, "yalnız isim: devamı beklenir");
     }
 
@@ -1169,9 +1249,17 @@ mod tests {
         let mut m = Merge::default();
         m.start();
         m.text("YouTube'u aç ve".into(), t0);
-        assert_eq!(m.due(t0 + Duration::from_millis(1200)), None, "bağlaçla bitti, 1,3 sn beklenir");
+        assert_eq!(
+            m.due(t0 + Duration::from_millis(1200)),
+            None,
+            "bağlaçla bitti, 1,3 sn beklenir"
+        );
         m.start(); // aralıkta yeniden konuşmaya başladı
-        assert_eq!(m.due(t0 + Duration::from_secs(10)), None, "konuşurken asla gönderme");
+        assert_eq!(
+            m.due(t0 + Duration::from_secs(10)),
+            None,
+            "konuşurken asla gönderme"
+        );
         m.text("ikinci hesaba geç.".into(), t0 + Duration::from_secs(3));
         assert_eq!(m.due(t0 + Duration::from_millis(3400)), None);
         assert_eq!(
@@ -1193,29 +1281,81 @@ mod tests {
         );
         let mut e = Merge::default();
         e.nothing(t0);
-        assert_eq!(e.due(t0 + Duration::from_secs(9)), None, "boşken hiçbir şey gitmez");
+        assert_eq!(
+            e.due(t0 + Duration::from_secs(9)),
+            None,
+            "boşken hiçbir şey gitmez"
+        );
     }
 
     #[test]
     fn iki_parca_birlikte_degerlendirilir() {
-        let p = vec!["YouTube'u aç.".to_string(), "Sonra hesabı değiştir.".to_string()];
+        let p = vec![
+            "YouTube'u aç.".to_string(),
+            "Sonra hesabı değiştir.".to_string(),
+        ];
         assert_eq!(grace(&p).as_millis(), 450);
         // Varsayılan "Hey Vyra": YALNIZ "Hey Vyra" (ve doğrudan Whisper ses yakınları) uyanır; tek başına "Vyra" uyanmaz.
         let cmd = |s: &str| addressed_with(s, "Hey Vyra");
-        assert_eq!(cmd("Hey Vyra, Google'ı aç."), Some(Addressed::Command("Google'ı aç.".into())));
-        assert_eq!(cmd("Hey Vira videoyu durdur"), Some(Addressed::Command("videoyu durdur".into())));
-        assert_eq!(cmd("Hey Vera, Discord'u aç."), Some(Addressed::Command("Discord'u aç.".into())));
-        assert_eq!(cmd("Heyvira saat kaç"), Some(Addressed::Command("saat kaç".into())));
-        assert_eq!(cmd("Hey Veira, saat kaç?"), Some(Addressed::Command("saat kaç?".into())), "kayıttan");
-        assert_eq!(cmd("Keyvera, saat kaç?"), Some(Addressed::Command("saat kaç?".into())), "kayıttan");
-        assert_eq!(cmd("Hey Viyra Spotify'ı aç"), Some(Addressed::Command("Spotify'ı aç".into())));
-        assert_eq!(cmd("One of them Hey Veyra. Saat kaç?"), Some(Addressed::Command("Saat kaç?".into())), "isim öncesi sohbet atılır");
-        assert_eq!(cmd("Spotify'ı aç Hey Vyra"), Some(Addressed::Command("Spotify'ı aç".into())));
-        assert_eq!(cmd("Hey Vyra."), Some(Addressed::WakeOnly), "yalnız uyanma sözü ajana nokta olarak gitmez");
+        assert_eq!(
+            cmd("Hey Vyra, Google'ı aç."),
+            Some(Addressed::Command("Google'ı aç.".into()))
+        );
+        assert_eq!(
+            cmd("Hey Vira videoyu durdur"),
+            Some(Addressed::Command("videoyu durdur".into()))
+        );
+        assert_eq!(
+            cmd("Hey Vera, Discord'u aç."),
+            Some(Addressed::Command("Discord'u aç.".into()))
+        );
+        assert_eq!(
+            cmd("Heyvira saat kaç"),
+            Some(Addressed::Command("saat kaç".into()))
+        );
+        assert_eq!(
+            cmd("Hey Veira, saat kaç?"),
+            Some(Addressed::Command("saat kaç?".into())),
+            "kayıttan"
+        );
+        assert_eq!(
+            cmd("Keyvera, saat kaç?"),
+            Some(Addressed::Command("saat kaç?".into())),
+            "kayıttan"
+        );
+        assert_eq!(
+            cmd("Hey Viyra Spotify'ı aç"),
+            Some(Addressed::Command("Spotify'ı aç".into()))
+        );
+        assert_eq!(
+            cmd("One of them Hey Veyra. Saat kaç?"),
+            Some(Addressed::Command("Saat kaç?".into())),
+            "isim öncesi sohbet atılır"
+        );
+        assert_eq!(
+            cmd("Spotify'ı aç Hey Vyra"),
+            Some(Addressed::Command("Spotify'ı aç".into()))
+        );
+        assert_eq!(
+            cmd("Hey Vyra."),
+            Some(Addressed::WakeOnly),
+            "yalnız uyanma sözü ajana nokta olarak gitmez"
+        );
         // Tek başına "Vyra" artık varsayılan kipte TETİKLEMEZ:
-        assert_eq!(cmd("Vyra, Google'ı aç."), None, "Hey olmadan Vyra tetiklemez");
-        assert_eq!(cmd("İşte Vyra onu görüp diyebilir daha niye böyle yaptık."), None, "sohbetteki Vyra tetiklemez");
-        assert_eq!(cmd("Discord'da şu an gördüğün kullanıcıyı engeller misin Vyra?"), None);
+        assert_eq!(
+            cmd("Vyra, Google'ı aç."),
+            None,
+            "Hey olmadan Vyra tetiklemez"
+        );
+        assert_eq!(
+            cmd("İşte Vyra onu görüp diyebilir daha niye böyle yaptık."),
+            None,
+            "sohbetteki Vyra tetiklemez"
+        );
+        assert_eq!(
+            cmd("Discord'da şu an gördüğün kullanıcıyı engeller misin Vyra?"),
+            None
+        );
         assert_eq!(cmd("Vyra'ya sor bakalım"), None);
         assert_eq!(cmd("Vyra?"), None);
         assert_eq!(cmd("Yazdığım şeyi tekrardan yazıp."), None);
@@ -1223,39 +1363,98 @@ mod tests {
         assert_eq!(cmd("Verandada oturuyoruz"), None);
         assert_eq!(cmd("Heyecanlıyım"), None);
         assert_eq!(cmd("Veda etmek zor."), None, "yaygın kelime");
-        assert_eq!(cmd("Videoları falan buradan izleme getirsene veya şarkıları dinlemeyi."), None, "veya Vyra değil");
-        assert_eq!(cmd("Verileri bana verin, verme oraya."), None, "ver/veri/verin Vyra değil");
+        assert_eq!(
+            cmd("Videoları falan buradan izleme getirsene veya şarkıları dinlemeyi."),
+            None,
+            "veya Vyra değil"
+        );
+        assert_eq!(
+            cmd("Verileri bana verin, verme oraya."),
+            None,
+            "ver/veri/verin Vyra değil"
+        );
         assert_eq!(cmd("Virüs bulaşmış olabilir."), None, "virüs Vyra değil");
         assert_eq!(cmd("Very nice bro."), None, "very Vyra değil");
         assert_eq!(cmd("Mere'ye nasıl söyleyeceğimi bırakayım."), None);
         assert_eq!(cmd("Bira içelim mi"), None);
         assert_eq!(cmd("Hey nasılsın"), None);
-        assert_eq!(cmd("Video kaydına başlar mısın?"), None, "kaydına != Hey Vyra");
-        assert_eq!(cmd("Hey Herdr, OBS'i başlatıp video kaydına başlar mısın?"), None);
-        assert_eq!(cmd("Heyvira, saat kaç?"), Some(Addressed::Command("saat kaç?".into())));
+        assert_eq!(
+            cmd("Video kaydına başlar mısın?"),
+            None,
+            "kaydına != Hey Vyra"
+        );
+        assert_eq!(
+            cmd("Hey Herdr, OBS'i başlatıp video kaydına başlar mısın?"),
+            None
+        );
+        assert_eq!(
+            cmd("Heyvira, saat kaç?"),
+            Some(Addressed::Command("saat kaç?".into()))
+        );
 
         // Özelleştirilmiş tek kelimeli uyanma sözü ("Cano") ve başka diller ("Hey Jarvis", "ヘイヴィラ"):
         let cano = |s: &str| addressed_with(s, "Cano");
-        assert_eq!(cano("Cano, Spotify'dan şarkı aç."), Some(Addressed::Command("Spotify'dan şarkı aç.".into())));
-        assert_eq!(cano("Hey Cano, sesi kıs"), Some(Addressed::Command("sesi kıs".into())));
-        assert_eq!(cano("Şarkıyı geç Cano"), Some(Addressed::Command("Şarkıyı geç".into())));
-        assert_eq!(cano("Cano'm, saat kaç?"), Some(Addressed::Command("saat kaç?".into())));
+        assert_eq!(
+            cano("Cano, Spotify'dan şarkı aç."),
+            Some(Addressed::Command("Spotify'dan şarkı aç.".into()))
+        );
+        assert_eq!(
+            cano("Hey Cano, sesi kıs"),
+            Some(Addressed::Command("sesi kıs".into()))
+        );
+        assert_eq!(
+            cano("Şarkıyı geç Cano"),
+            Some(Addressed::Command("Şarkıyı geç".into()))
+        );
+        assert_eq!(
+            cano("Cano'm, saat kaç?"),
+            Some(Addressed::Command("saat kaç?".into()))
+        );
         assert_eq!(cano("Cano."), Some(Addressed::WakeOnly));
-        assert_eq!(cano("Can'a, saat kaç?"), Some(Addressed::Command("saat kaç?".into())), "Whisper Can'a kayması");
-        assert_eq!(cano("Kano, Spotify aç"), Some(Addressed::Command("Spotify aç".into())), "Whisper Kano fonetik yakın");
-        assert_eq!(cano("Jano, sesi kıs"), Some(Addressed::Command("sesi kıs".into())));
-        assert_eq!(cano("Can o, saat kaç?"), Some(Addressed::Command("saat kaç?".into())), "Whisper ikiye böldü");
+        assert_eq!(
+            cano("Can'a, saat kaç?"),
+            Some(Addressed::Command("saat kaç?".into())),
+            "Whisper Can'a kayması"
+        );
+        assert_eq!(
+            cano("Kano, Spotify aç"),
+            Some(Addressed::Command("Spotify aç".into())),
+            "Whisper Kano fonetik yakın"
+        );
+        assert_eq!(
+            cano("Jano, sesi kıs"),
+            Some(Addressed::Command("sesi kıs".into()))
+        );
+        assert_eq!(
+            cano("Can o, saat kaç?"),
+            Some(Addressed::Command("saat kaç?".into())),
+            "Whisper ikiye böldü"
+        );
         assert_eq!(cano("Canım sıkıldı bugün"), None, "canım != Cano");
         assert_eq!(cano("Can naber"), None, "can != Cano");
         assert_eq!(cano("Pano nerede"), None, "pano != Cano");
         assert_eq!(cano("Sana dedim ya"), None, "sana != Cano");
         assert_eq!(cano("Bana ver"), None, "bana != Cano");
-        assert_eq!(cano("Hey Vyra, saat kaç?"), None, "özel söz varken eski Hey Vyra tetiklemez");
+        assert_eq!(
+            cano("Hey Vyra, saat kaç?"),
+            None,
+            "özel söz varken eski Hey Vyra tetiklemez"
+        );
 
         let jarvis = |s: &str| addressed_with(s, "Hey Jarvis");
-        assert_eq!(jarvis("Hey Jarvis, open Spotify"), Some(Addressed::Command("open Spotify".into())));
-        assert_eq!(jarvis("Hey Carvis, pause music"), Some(Addressed::Command("pause music".into())));
-        assert_eq!(jarvis("Jarvis is cool"), None, "çok kelimeli özel ifadede Hey gerekir");
+        assert_eq!(
+            jarvis("Hey Jarvis, open Spotify"),
+            Some(Addressed::Command("open Spotify".into()))
+        );
+        assert_eq!(
+            jarvis("Hey Carvis, pause music"),
+            Some(Addressed::Command("pause music".into()))
+        );
+        assert_eq!(
+            jarvis("Jarvis is cool"),
+            None,
+            "çok kelimeli özel ifadede Hey gerekir"
+        );
         assert_eq!(
             addressed_with("ヘイヴィラ音楽をかけて", "ヘイヴィラ"),
             Some(Addressed::Command("音楽をかけて".into())),

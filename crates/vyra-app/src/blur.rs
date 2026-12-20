@@ -10,7 +10,9 @@ use std::sync::Mutex;
 use wayland_client::{
     backend::{Backend, ObjectId},
     globals::{registry_queue_init, GlobalListContents},
-    protocol::{wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry, wl_surface::WlSurface},
+    protocol::{
+        wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry, wl_surface::WlSurface,
+    },
     Connection, Dispatch, Proxy, QueueHandle,
 };
 use wayland_protocols::ext::background_effect::v1::client::{
@@ -26,15 +28,32 @@ struct St {
     can_blur: bool,
 }
 impl Dispatch<ExtBackgroundEffectManagerV1, ()> for St {
-    fn event(st: &mut Self, _: &ExtBackgroundEffectManagerV1, e: ext_background_effect_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        st: &mut Self,
+        _: &ExtBackgroundEffectManagerV1,
+        e: ext_background_effect_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let ext_background_effect_manager_v1::Event::Capabilities { flags } = e {
-            st.can_blur = flags.into_result().is_ok_and(|f| f.contains(Capability::Blur));
+            st.can_blur = flags
+                .into_result()
+                .is_ok_and(|f| f.contains(Capability::Blur));
         }
     }
 }
 wayland_client::delegate_noop!(St: ignore ExtBackgroundEffectSurfaceV1);
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for St {
-    fn event(_: &mut Self, _: &wl_registry::WlRegistry, _: wl_registry::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 wayland_client::delegate_noop!(St: ignore WlCompositor);
 wayland_client::delegate_noop!(St: ignore WlRegion);
@@ -112,7 +131,8 @@ fn try_attach(win: &tauri::WebviewWindow) -> Result<(), String> {
     let (globals, mut q) = registry_queue_init::<St>(&conn).map_err(|e| e.to_string())?;
     let qh = q.handle();
     let comp: WlCompositor = globals.bind(&qh, 1..=4, ()).map_err(|e| e.to_string())?;
-    let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surf as *mut _) }.map_err(|e| e.to_string())?;
+    let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surf as *mut _) }
+        .map_err(|e| e.to_string())?;
     let surface = WlSurface::from_id(&conn, id).map_err(|e| e.to_string())?;
     let mut st = St::default();
     let effect = if let Ok(m) = globals.bind::<ExtBackgroundEffectManagerV1, _, _>(&qh, 1..=1, ()) {
@@ -127,7 +147,13 @@ fn try_attach(win: &tauri::WebviewWindow) -> Result<(), String> {
         return Err("pencere yöneticisi pencere arkası bulanıklık sunmuyor".into());
     };
     q.roundtrip(&mut st).map_err(|e| e.to_string())?;
-    *cur = Some(Blur { surface: surf as usize, conn, qh, comp, effect });
+    *cur = Some(Blur {
+        surface: surf as usize,
+        conn,
+        qh,
+        comp,
+        effect,
+    });
     Ok(())
 }
 
@@ -176,7 +202,11 @@ pub fn rounded(x: i32, y: i32, w: i32, h: i32, r: i32, top: bool) -> Vec<(i32, i
         } else {
             0.0
         };
-        let inset = if d > 0.0 { (r - (r * r - d * d).max(0.0).sqrt()).round() as i32 } else { 0 };
+        let inset = if d > 0.0 {
+            (r - (r * r - d * d).max(0.0).sqrt()).round() as i32
+        } else {
+            0
+        };
         let (rx, rw) = (x + inset, w - 2 * inset);
         if rw <= 0 {
             continue;
@@ -201,7 +231,11 @@ mod tests {
     #[test]
     fn centik_ust_kenari_duz() {
         let v = rounded(0, 0, 132, 34, 17, false);
-        assert_eq!(v.first().unwrap(), &(0, 0, 132, v.first().unwrap().3), "üst satır tam genişlik");
+        assert_eq!(
+            v.first().unwrap(),
+            &(0, 0, 132, v.first().unwrap().3),
+            "üst satır tam genişlik"
+        );
         assert!(v.last().unwrap().2 < 132, "alt köşeler yuvarlak");
     }
 
@@ -216,6 +250,9 @@ mod tests {
         assert!(v.first().unwrap().2 < 200 && v.iter().any(|r| r.2 == 200));
         let area: i32 = v.iter().map(|r| r.2 * r.3).sum();
         let ideal = 200.0 * 48.0 - (4.0 - std::f64::consts::PI) * 24.0 * 24.0;
-        assert!((area as f64 - ideal).abs() / ideal < 0.02, "alan {area} ≈ {ideal}");
+        assert!(
+            (area as f64 - ideal).abs() / ideal < 0.02,
+            "alan {area} ≈ {ideal}"
+        );
     }
 }

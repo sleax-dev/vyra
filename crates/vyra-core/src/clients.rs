@@ -204,7 +204,11 @@ mod tests {
         for c in KNOWN {
             assert_eq!(c.delivery == Delivery::Acp, !c.acp.is_empty(), "{}", c.id);
             assert!(c.docs_url.starts_with("https://"), "{}", c.id);
-            assert!(!c.tier_badge.is_empty() && !c.summary.is_empty(), "{}", c.id);
+            assert!(
+                !c.tier_badge.is_empty() && !c.summary.is_empty(),
+                "{}",
+                c.id
+            );
         }
     }
 

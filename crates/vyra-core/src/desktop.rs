@@ -26,12 +26,19 @@ pub fn intent(text: &str) -> Option<DesktopIntent> {
     if raw_words.is_empty() || raw_words.len() > 7 {
         return None;
     }
-    let words: Vec<String> = raw_words.iter().map(|w| fold(w)).filter(|w| !w.is_empty()).collect();
+    let words: Vec<String> = raw_words
+        .iter()
+        .map(|w| fold(w))
+        .filter(|w| !w.is_empty())
+        .collect();
     if words.is_empty() {
         return None;
     }
     // Çoklu işler ajana gider.
-    if words.iter().any(|w| matches!(w.as_str(), "ve" | "sonra" | "and" | "then")) {
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "ve" | "sonra" | "and" | "then"))
+    {
         return None;
     }
     let joined = words.join(" ");
@@ -106,16 +113,32 @@ pub fn intent(text: &str) -> Option<DesktopIntent> {
     }
 
     // 3) Pencereyi başka ekrana taşı ("bunu sol ekrana taşı", "Discord'u sağ ekrana al", "sol mönütörden sağ mönütöre al")
-    if words
-        .last()
-        .is_some_and(|w| matches!(w.as_str(), "tasi" | "tasir" | "al" | "gonder" | "at" | "gecir" | "move"))
-        || (words.first().is_some_and(|w| w == "move") && (joined.contains("monitor") || joined.contains("screen")))
+    if words.last().is_some_and(|w| {
+        matches!(
+            w.as_str(),
+            "tasi" | "tasir" | "al" | "gonder" | "at" | "gecir" | "move"
+        )
+    }) || (words.first().is_some_and(|w| w == "move")
+        && (joined.contains("monitor") || joined.contains("screen")))
     {
-        let monitor = if joined.contains("sag ekran") || joined.contains("sag monitor") || joined.contains("sag monutor") || joined.contains("right monitor") || joined.contains("right screen") {
+        let monitor = if joined.contains("sag ekran")
+            || joined.contains("sag monitor")
+            || joined.contains("sag monutor")
+            || joined.contains("right monitor")
+            || joined.contains("right screen")
+        {
             Some("sağ".to_string())
-        } else if joined.contains("sol ekran") || joined.contains("sol monitor") || joined.contains("sol monutor") || joined.contains("left monitor") || joined.contains("left screen") {
+        } else if joined.contains("sol ekran")
+            || joined.contains("sol monitor")
+            || joined.contains("sol monutor")
+            || joined.contains("left monitor")
+            || joined.contains("left screen")
+        {
             Some("sol".to_string())
-        } else if joined.contains("ana ekran") || joined.contains("birincil ekran") || joined.contains("primary monitor") {
+        } else if joined.contains("ana ekran")
+            || joined.contains("birincil ekran")
+            || joined.contains("primary monitor")
+        {
             Some("ana".to_string())
         } else if joined.contains("diger ekran")
             || joined.contains("obur ekran")
@@ -194,13 +217,20 @@ fn extract_focus_target(raw_words: &[&str], words: &[String]) -> Option<String> 
         && matches!(
             words[words.len() - 2].as_str(),
             "onume" | "one" | "ekrana" | "ekranima"
-        )
-    {
+        ) {
         2
     } else if words.len() >= 2
         && matches!(
             words.last()?.as_str(),
-            "gec" | "gecelim" | "gecebilirsin" | "don" | "donelim" | "donebilirsin" | "gel" | "gelebilirsin" | "odaklan"
+            "gec"
+                | "gecelim"
+                | "gecebilirsin"
+                | "don"
+                | "donelim"
+                | "donebilirsin"
+                | "gel"
+                | "gelebilirsin"
+                | "odaklan"
         )
     {
         1
@@ -225,10 +255,37 @@ fn extract_focus_target(raw_words: &[&str], words: &[String]) -> Option<String> 
     let last_mid = strip_tr_case(mid.last()?);
     // Medya veya belirsiz zamirler pencere odağı değildir
     const SKIP: &[&str] = &[
-        "sarki", "sarkiyi", "muzik", "muzigi", "parca", "parcayi", "video", "videoyu",
-        "sonraki", "sonrakine", "onceki", "oncekine", "siradaki", "siradakine",
-        "bunu", "sunu", "onu", "bun", "sun", "geri", "ileri", "bura", "buraya",
-        "ora", "oraya", "sura", "suraya", "sag", "saga", "sol", "sola",
+        "sarki",
+        "sarkiyi",
+        "muzik",
+        "muzigi",
+        "parca",
+        "parcayi",
+        "video",
+        "videoyu",
+        "sonraki",
+        "sonrakine",
+        "onceki",
+        "oncekine",
+        "siradaki",
+        "siradakine",
+        "bunu",
+        "sunu",
+        "onu",
+        "bun",
+        "sun",
+        "geri",
+        "ileri",
+        "bura",
+        "buraya",
+        "ora",
+        "oraya",
+        "sura",
+        "suraya",
+        "sag",
+        "saga",
+        "sol",
+        "sola",
     ];
     if SKIP.contains(&raw_last_mid.as_str()) || SKIP.contains(&last_mid.as_str()) {
         return None;
@@ -239,7 +296,10 @@ fn extract_focus_target(raw_words: &[&str], words: &[String]) -> Option<String> 
         last_mid
     };
     // Çok dilli yaygın tarayıcı takma adı → bu bilgisayarın gerçek varsayılan tarayıcısı
-    if matches!(target.as_str(), "tarayici" | "browser" | "navigateur" | "navegador" | "браузер") {
+    if matches!(
+        target.as_str(),
+        "tarayici" | "browser" | "navigateur" | "navegador" | "браузер"
+    ) {
         target = crate::machine::profile()
             .default_browser
             .unwrap_or_else(|| "browser".into());
@@ -250,7 +310,9 @@ fn extract_focus_target(raw_words: &[&str], words: &[String]) -> Option<String> 
 /// Masaüstü isteğini yerelde KWin üzerinden uygular. Eşleşen pencere yoksa `None` döner (ajana düşsün).
 pub fn run(intent: DesktopIntent) -> Option<String> {
     let wins = focus::read_windows();
-    let active = wins.iter().find(|w| w.active && !w.class.to_lowercase().contains("vyra"));
+    let active = wins
+        .iter()
+        .find(|w| w.active && !w.class.to_lowercase().contains("vyra"));
     match intent {
         DesktopIntent::ResetSession => None, // `vyra-app` tarafından yönetilir
         DesktopIntent::FocusWindow(target) => {
@@ -309,9 +371,30 @@ pub fn extract_safe_prefix(text: &str) -> Option<(String, bool)> {
     let low = raw.to_lowercase();
     // Olumsuzlama veya yıkıcı fiil varsa ön-yürütme ASLA tetiklenmez.
     const BLOCK: &[&str] = &[
-        "açma", "acma", "kapat", "sil", "vazgeç", "vazgec", "iptal", "boşver", "bosver",
-        "değil", "degil", "don't", "dont", "do not", "close", "delete", "cancel", "never",
-        "nicht", "schließ", "ne ferme", "no cierres", "shutdown", "reboot",
+        "açma",
+        "acma",
+        "kapat",
+        "sil",
+        "vazgeç",
+        "vazgec",
+        "iptal",
+        "boşver",
+        "bosver",
+        "değil",
+        "degil",
+        "don't",
+        "dont",
+        "do not",
+        "close",
+        "delete",
+        "cancel",
+        "never",
+        "nicht",
+        "schließ",
+        "ne ferme",
+        "no cierres",
+        "shutdown",
+        "reboot",
     ];
     if BLOCK.iter().any(|b| low.contains(b)) {
         return None;
@@ -353,8 +436,20 @@ pub fn extract_safe_prefix(text: &str) -> Option<(String, bool)> {
         }
     }
     for kw in [
-        " ve ", " sonra ", " ardından ", " bir de ", " and ", " then ", " und ", " dann ",
-        " et ", " puis ", " y ", " luego ", " и ", " потом ",
+        " ve ",
+        " sonra ",
+        " ardından ",
+        " bir de ",
+        " and ",
+        " then ",
+        " und ",
+        " dann ",
+        " et ",
+        " puis ",
+        " y ",
+        " luego ",
+        " и ",
+        " потом ",
     ] {
         if let Some(pos) = low.find(kw) {
             if pos >= 4 && split_at.is_none_or(|p| pos < p) {
@@ -365,7 +460,9 @@ pub fn extract_safe_prefix(text: &str) -> Option<(String, bool)> {
     let (candidate, is_complete) = match split_at {
         Some(pos) => {
             let head = raw[..pos].trim();
-            let tail = raw[pos..].trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '.' | '?' | '!'));
+            let tail = raw[pos..].trim_matches(|c: char| {
+                c.is_whitespace() || matches!(c, ',' | ';' | '.' | '?' | '!')
+            });
             (head, tail.is_empty())
         }
         None => (raw, true),
@@ -431,12 +528,27 @@ mod tests {
     #[test]
     fn masaustu_hizli_yol_niyeti() {
         assert_eq!(intent("Yeni sohbet"), Some(DesktopIntent::ResetSession));
-        assert_eq!(intent("Hafızayı sıfırla"), Some(DesktopIntent::ResetSession));
+        assert_eq!(
+            intent("Hafızayı sıfırla"),
+            Some(DesktopIntent::ResetSession)
+        );
         assert_eq!(intent("reset memory"), Some(DesktopIntent::ResetSession));
         assert_eq!(intent("Bunu büyüt"), Some(DesktopIntent::MaximizeActive));
-        assert_eq!(intent("Büyüt tamamen."), Some(DesktopIntent::MaximizeActive));
-        assert_eq!(intent("Sol mönütörden sağ mönütörü al."), Some(DesktopIntent::MoveWindow { target: None, monitor: "sağ".into() }));
-        assert_eq!(intent("Pencereyi küçült"), Some(DesktopIntent::MinimizeActive));
+        assert_eq!(
+            intent("Büyüt tamamen."),
+            Some(DesktopIntent::MaximizeActive)
+        );
+        assert_eq!(
+            intent("Sol mönütörden sağ mönütörü al."),
+            Some(DesktopIntent::MoveWindow {
+                target: None,
+                monitor: "sağ".into()
+            })
+        );
+        assert_eq!(
+            intent("Pencereyi küçült"),
+            Some(DesktopIntent::MinimizeActive)
+        );
         assert_eq!(
             intent("Discord'a geç"),
             Some(DesktopIntent::FocusWindow("discord".into()))
@@ -510,7 +622,9 @@ mod tests {
             Some(DesktopIntent::FocusWindow("discord".into()))
         );
         assert_eq!(
-            extract_safe_prefix("Discord'u önüme getir, ondan sonra Renata kullanıcısının profilini aç."),
+            extract_safe_prefix(
+                "Discord'u önüme getir, ondan sonra Renata kullanıcısının profilini aç."
+            ),
             Some(("Discord'u önüme getir".into(), false))
         );
         assert_eq!(

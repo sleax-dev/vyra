@@ -184,7 +184,14 @@ fn kde() -> bool {
 
 fn call(method: &str, args: &[&str]) -> bool {
     Command::new("gdbus")
-        .args(["call", "--session", "--dest", "org.kde.KWin", "--object-path", "/Scripting"])
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.kde.KWin",
+            "--object-path",
+            "/Scripting",
+        ])
         .args(["--method", &format!("org.kde.kwin.Scripting.{method}")])
         .args(args)
         .stdout(Stdio::null())
@@ -433,7 +440,9 @@ pub fn serve(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(120));
         use tauri::Manager;
-        if a.get_webview_window("pill").is_some_and(|w| w.is_visible().unwrap_or(false)) {
+        if a.get_webview_window("pill")
+            .is_some_and(|w| w.is_visible().unwrap_or(false))
+        {
             tint(a.clone());
         }
     });
@@ -486,7 +495,10 @@ pub fn tint(app: tauri::AppHandle) {
             .unwrap_or((0, 0));
         match vyra_body::shot::backdrop((x, y, w, h), origin, 230, top) {
             Ok(([r, g, b], c)) => {
-                let _ = app.emit("pill-tint", serde_json::json!({ "r": r, "g": g, "b": b, "under": c }));
+                let _ = app.emit(
+                    "pill-tint",
+                    serde_json::json!({ "r": r, "g": g, "b": b, "under": c }),
+                );
             }
             Err(e) => eprintln!("[vyra] arka renk okunamadı: {e}"),
         }

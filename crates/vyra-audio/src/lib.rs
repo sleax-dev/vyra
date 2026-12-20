@@ -363,7 +363,10 @@ mod resample_tests {
                 .zip(y_big.iter())
                 .map(|(a, b)| (a - b).abs())
                 .fold(0.0f32, f32::max);
-            assert!(max_diff < 1e-5, "chunk={chunk_sz} faz/tıkırtı farkı={max_diff}");
+            assert!(
+                max_diff < 1e-5,
+                "chunk={chunk_sz} faz/tıkırtı farkı={max_diff}"
+            );
         }
     }
 

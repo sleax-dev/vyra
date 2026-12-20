@@ -154,7 +154,8 @@ impl LinuxBody {
         let fx = vyra_core::cursor_fx::enabled();
         let prof = speed_profile();
         let t0 = vyra_core::cursor_fx::mark_action_start();
-        let prev = vyra_core::cursor_fx::read_cursor_pos().or_else(|| *self.last_pos.lock().unwrap());
+        let prev =
+            vyra_core::cursor_fx::read_cursor_pos().or_else(|| *self.last_pos.lock().unwrap());
 
         if fx {
             let start = prev.unwrap_or_else(|| {
@@ -235,7 +236,9 @@ impl LinuxBody {
             .spawn()
             .map_err(|e| format!("wl-copy başlatılamadı: {e}"))?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| e.to_string())?;
         }
         let _ = child.wait();
         sleep(Duration::from_millis(25));
@@ -371,7 +374,9 @@ pub fn watch_double_esc(on_stop: impl Fn() + Send + Sync + 'static) {
                         let now = std::time::Instant::now();
                         let fire = {
                             let mut g = last_esc.lock().unwrap();
-                            let hit = g.is_some_and(|prev| now.duration_since(prev) <= Duration::from_millis(800));
+                            let hit = g.is_some_and(|prev| {
+                                now.duration_since(prev) <= Duration::from_millis(800)
+                            });
                             *g = if hit { None } else { Some(now) };
                             hit
                         };
@@ -900,10 +905,22 @@ mod tests {
         assert_eq!(ms.len(), 2);
         assert_eq!(ms[0].name, "DP-2");
         assert!(ms[0].primary);
-        assert_eq!(resolve_monitor(&ms, "DP-1", None).map(|m| m.name.as_str()), Some("DP-1"));
-        assert_eq!(resolve_monitor(&ms, "sol", None).map(|m| m.name.as_str()), Some("DP-1"));
-        assert_eq!(resolve_monitor(&ms, "sağ", None).map(|m| m.name.as_str()), Some("DP-2"));
-        assert_eq!(resolve_monitor(&ms, "auto", Some("DP-1")).map(|m| m.name.as_str()), Some("DP-1"));
+        assert_eq!(
+            resolve_monitor(&ms, "DP-1", None).map(|m| m.name.as_str()),
+            Some("DP-1")
+        );
+        assert_eq!(
+            resolve_monitor(&ms, "sol", None).map(|m| m.name.as_str()),
+            Some("DP-1")
+        );
+        assert_eq!(
+            resolve_monitor(&ms, "sağ", None).map(|m| m.name.as_str()),
+            Some("DP-2")
+        );
+        assert_eq!(
+            resolve_monitor(&ms, "auto", Some("DP-1")).map(|m| m.name.as_str()),
+            Some("DP-1")
+        );
         assert_eq!(resolve_monitor(&ms, "all", Some("DP-1")), None);
     }
 

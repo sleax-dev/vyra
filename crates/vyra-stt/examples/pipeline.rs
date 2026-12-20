@@ -5,7 +5,10 @@ use vyra_audio::vad::{Vad, VadEvent};
 fn wav(p: &str) -> Vec<f32> {
     let mut r = hound::WavReader::open(p).unwrap();
     let spec = r.spec();
-    let pcm: Vec<f32> = r.samples::<i16>().map(|s| s.unwrap() as f32 / 32768.0).collect();
+    let pcm: Vec<f32> = r
+        .samples::<i16>()
+        .map(|s| s.unwrap() as f32 / 32768.0)
+        .collect();
     vyra_stt::to_16k_mono(&pcm, spec.sample_rate, spec.channels)
 }
 
@@ -58,5 +61,9 @@ fn main() {
             }
         }
     }
-    println!("toplam ses {:.0} sn, işlem {:?}", s.len() as f32 / 16_000.0, t0.elapsed());
+    println!(
+        "toplam ses {:.0} sn, işlem {:?}",
+        s.len() as f32 / 16_000.0,
+        t0.elapsed()
+    );
 }

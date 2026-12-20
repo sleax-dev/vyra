@@ -10,7 +10,9 @@ fn main() {
     let (mut start, mut passed, mut rejected, mut dropped) = (0, 0, 0, 0);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
     while std::time::Instant::now() < end {
-        let Ok(c) = rx.recv_timeout(std::time::Duration::from_millis(200)) else { continue };
+        let Ok(c) = rx.recv_timeout(std::time::Duration::from_millis(200)) else {
+            continue;
+        };
         for e in v.push(&c) {
             match e {
                 VadEvent::SpeechStart => start += 1,
@@ -18,8 +20,17 @@ fn main() {
                 VadEvent::Utterance(u) => {
                     let sec = u.len() as f32 / 16000.0;
                     match g.speech(&u).unwrap() {
-                        Some(s) => { passed += 1; println!("cümle {sec:.1} sn → Silero GEÇTİ ({:.1} sn insan sesi)", s.len() as f32 / 16000.0) }
-                        None => { rejected += 1; println!("cümle {sec:.1} sn → Silero reddetti") }
+                        Some(s) => {
+                            passed += 1;
+                            println!(
+                                "cümle {sec:.1} sn → Silero GEÇTİ ({:.1} sn insan sesi)",
+                                s.len() as f32 / 16000.0
+                            )
+                        }
+                        None => {
+                            rejected += 1;
+                            println!("cümle {sec:.1} sn → Silero reddetti")
+                        }
                     }
                 }
                 VadEvent::Level(_) | VadEvent::Pause(_) | VadEvent::Resume => {}

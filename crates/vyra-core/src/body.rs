@@ -83,7 +83,12 @@ pub trait Body: Send + Sync {
     }
     /// Etkin uygulamanın (veya `app` adlı uygulamanın) öğelerini numaralı metin olarak verir.
     /// `query` verilirse yalnız adında/metninde eşleşen öğeler derinlemesine aranır.
-    fn snapshot(&self, app: Option<&str>, query: Option<&str>, max_nodes: usize) -> BodyResult<Vec<Node>>;
+    fn snapshot(
+        &self,
+        app: Option<&str>,
+        query: Option<&str>,
+        max_nodes: usize,
+    ) -> BodyResult<Vec<Node>>;
     /// Öğeye (merkezine) veya koordinata tıklar.
     fn click(&self, target: Target, button: Button) -> BodyResult<()>;
     /// İmleci tıklamadan öğeye veya koordinata taşır (hover menüleri, ses çubuğu vb.).

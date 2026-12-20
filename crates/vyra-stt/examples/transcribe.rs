@@ -28,7 +28,11 @@ fn main() {
     let start = std::time::Instant::now();
     let wake = a.get(5).map(|s| s.as_str()).unwrap_or("Hey Vyra");
     let out = t
-        .transcribe_with_wake(&pcm, a.get(3).map(|s| s.as_str()).filter(|s| *s != "auto"), wake)
+        .transcribe_with_wake(
+            &pcm,
+            a.get(3).map(|s| s.as_str()).filter(|s| *s != "auto"),
+            wake,
+        )
         .unwrap();
     println!(
         "{:?} sn ses → {:?} sürede: {out}",

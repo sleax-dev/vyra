@@ -42,7 +42,15 @@ pub fn capture_region(
 #[cfg(target_os = "linux")]
 pub fn capture_crop(workspace: Region, region: Region) -> BodyResult<Shot> {
     let img = screen()?;
-    encode_region_with_step(&img, workspace, Some(region), Some("zoom".into()), MAX, 100, 50)
+    encode_region_with_step(
+        &img,
+        workspace,
+        Some(region),
+        Some("zoom".into()),
+        MAX,
+        100,
+        50,
+    )
 }
 
 /// Tek ekran yakalamadan birden fazla monitörü ayrı net karelere kırpar (2–3 monitör için sıfır siyah boşluk, ~50 ms).
@@ -102,7 +110,12 @@ fn kwin_raw() -> BodyResult<image::DynamicImage> {
             .and_then(|v| u32::try_from(v).ok())
             .ok_or(format!("KWin yanıtında {k} yok"))
     };
-    let (w, h, stride, fmt) = (get("width")?, get("height")?, get("stride")?, get("format")?);
+    let (w, h, stride, fmt) = (
+        get("width")?,
+        get("height")?,
+        get("stride")?,
+        get("format")?,
+    );
     let buf = reader
         .join()
         .map_err(|_| "okuma iş parçacığı düştü")?
@@ -248,8 +261,8 @@ pub fn encode_region_with_step(
     let (src, b) = if let Some(r) = region {
         let sx = img.width() as f64 / ws.2.max(1) as f64;
         let sy = img.height() as f64 / ws.3.max(1) as f64;
-        let cx = (((r.0 - ws.0) as f64 * sx).round().max(0.0) as u32)
-            .min(img.width().saturating_sub(1));
+        let cx =
+            (((r.0 - ws.0) as f64 * sx).round().max(0.0) as u32).min(img.width().saturating_sub(1));
         let cy = (((r.1 - ws.1) as f64 * sy).round().max(0.0) as u32)
             .min(img.height().saturating_sub(1));
         let cw = ((r.2 as f64 * sx).round().max(1.0) as u32).min(img.width() - cx);

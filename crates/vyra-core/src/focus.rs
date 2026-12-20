@@ -105,7 +105,10 @@ for (const p of se.applicationProcesses.whose({backgroundOnly: false})()) {
 }
 JSON.stringify(out);
 "#;
-        if let Ok(o) = std::process::Command::new("osascript").args(["-l", "JavaScript", "-e", js]).output() {
+        if let Ok(o) = std::process::Command::new("osascript")
+            .args(["-l", "JavaScript", "-e", js])
+            .output()
+        {
             if o.status.success() {
                 if let Ok(v) = serde_json::from_slice::<Vec<WindowInfo>>(&o.stdout) {
                     return v;
@@ -121,7 +124,10 @@ $out = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindow
 }
 ConvertTo-Json -InputObject @($out) -Compress
 "#;
-        if let Ok(o) = std::process::Command::new("powershell").args(["-NoProfile", "-Command", ps]).output() {
+        if let Ok(o) = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", ps])
+            .output()
+        {
             if o.status.success() {
                 if let Ok(v) = serde_json::from_slice::<Vec<WindowInfo>>(&o.stdout) {
                     return v;
@@ -172,7 +178,13 @@ pub fn find_window<'a>(wins: &'a [WindowInfo], query: &str) -> Option<&'a Window
     let tokens: Vec<String> = q_raw
         .split_whitespace()
         .map(crate::launch::fold)
-        .filter(|t| t.len() >= 2 && !matches!(t.as_str(), "browser" | "tarayici" | "app" | "uygulama" | "pencere" | "window"))
+        .filter(|t| {
+            t.len() >= 2
+                && !matches!(
+                    t.as_str(),
+                    "browser" | "tarayici" | "app" | "uygulama" | "pencere" | "window"
+                )
+        })
         .collect();
     let mut best: Option<(i32, &WindowInfo)> = None;
     for w in wins {
@@ -187,7 +199,10 @@ pub fn find_window<'a>(wins: &'a [WindowInfo], query: &str) -> Option<&'a Window
         } else if fc.contains(&q) || ft.contains(&q) {
             s = 80;
         } else if (!fc.is_empty() && fc.len() >= 2 && q.contains(&fc))
-            || (!tokens.is_empty() && tokens.iter().any(|tok| fc.contains(tok) || ft.contains(tok)))
+            || (!tokens.is_empty()
+                && tokens
+                    .iter()
+                    .any(|tok| fc.contains(tok) || ft.contains(tok)))
         {
             s = 60;
         }
@@ -322,10 +337,16 @@ mod tests {
     fn odak_kayarsa_yazilmaz() {
         assert!(verdict(None, None).is_ok(), "bilgi yoksa engelleme");
         assert!(verdict(Some("a"), Some(&f("a", "firefox"))).is_ok());
-        assert!(verdict(None, Some(&f("a", "firefox"))).is_err(), "hiç bakmadan yazılmaz");
+        assert!(
+            verdict(None, Some(&f("a", "firefox"))).is_err(),
+            "hiç bakmadan yazılmaz"
+        );
         let e = verdict(Some("a"), Some(&f("b", "discord"))).unwrap_err();
         assert!(e.contains("discord"), "{e}");
-        assert!(verdict(None, Some(&f("p", "vyra-app"))).is_err(), "panele asla yazma");
+        assert!(
+            verdict(None, Some(&f("p", "vyra-app"))).is_err(),
+            "panele asla yazma"
+        );
     }
 
     #[test]
@@ -348,13 +369,49 @@ mod tests {
     #[test]
     fn pencere_eslestirme() {
         let wins = vec![
-            WindowInfo { id: "{1}".into(), class: "zen".into(), caption: "YouTube — Zen Browser".into(), output: "DP-2".into(), w: 1920, h: 1080, ..Default::default() },
-            WindowInfo { id: "{2}".into(), class: "discord-phoenix".into(), caption: "Discord".into(), output: "DP-2".into(), w: 1920, h: 1080, ..Default::default() },
-            WindowInfo { id: "{3}".into(), class: "vyra-app".into(), caption: "Vyra".into(), output: "DP-2".into(), w: 460, h: 58, ..Default::default() },
+            WindowInfo {
+                id: "{1}".into(),
+                class: "zen".into(),
+                caption: "YouTube — Zen Browser".into(),
+                output: "DP-2".into(),
+                w: 1920,
+                h: 1080,
+                ..Default::default()
+            },
+            WindowInfo {
+                id: "{2}".into(),
+                class: "discord-phoenix".into(),
+                caption: "Discord".into(),
+                output: "DP-2".into(),
+                w: 1920,
+                h: 1080,
+                ..Default::default()
+            },
+            WindowInfo {
+                id: "{3}".into(),
+                class: "vyra-app".into(),
+                caption: "Vyra".into(),
+                output: "DP-2".into(),
+                w: 460,
+                h: 58,
+                ..Default::default()
+            },
         ];
-        assert_eq!(find_window(&wins, "Zen Browser").map(|w| w.id.as_str()), Some("{1}"));
-        assert_eq!(find_window(&wins, "Discord").map(|w| w.id.as_str()), Some("{2}"));
-        assert_eq!(find_window(&wins, "{2}").map(|w| w.id.as_str()), Some("{2}"));
-        assert_eq!(find_window(&wins, "YouTube").map(|w| w.id.as_str()), Some("{1}"));
+        assert_eq!(
+            find_window(&wins, "Zen Browser").map(|w| w.id.as_str()),
+            Some("{1}")
+        );
+        assert_eq!(
+            find_window(&wins, "Discord").map(|w| w.id.as_str()),
+            Some("{2}")
+        );
+        assert_eq!(
+            find_window(&wins, "{2}").map(|w| w.id.as_str()),
+            Some("{2}")
+        );
+        assert_eq!(
+            find_window(&wins, "YouTube").map(|w| w.id.as_str()),
+            Some("{1}")
+        );
     }
 }

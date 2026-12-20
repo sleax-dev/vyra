@@ -33,7 +33,10 @@ pub fn open_with(target: &str, app: Option<&str>) -> Result<String, String> {
     let p = expand_home(t);
     if p.exists() {
         if runnable(&p) {
-            return Err(format!("{} çalıştırılabilir bir dosya; güvenlik için açılmadı", p.display()));
+            return Err(format!(
+                "{} çalıştırılabilir bir dosya; güvenlik için açılmadı",
+                p.display()
+            ));
         }
         if let Some(a) = app {
             return open_url_in_app(&p.display().to_string(), a);
@@ -45,7 +48,10 @@ pub fn open_with(target: &str, app: Option<&str>) -> Result<String, String> {
     let wins = crate::focus::read_windows();
     if let Some(w) = crate::focus::find_window(&wins, t) {
         if crate::focus::activate_window(&w.id).is_ok() {
-            return Ok(format!("uygulama öne getirildi: {} (\"{}\")", w.class, w.caption));
+            return Ok(format!(
+                "uygulama öne getirildi: {} (\"{}\")",
+                w.class, w.caption
+            ));
         }
     }
     open_app(t)
@@ -64,7 +70,9 @@ fn default_browser_name() -> Option<String> {
         }
         let stem = id.strip_suffix(".desktop").unwrap_or(&id);
         let short = stem.rsplit('.').next().unwrap_or(stem);
-        find_desktop(short).map(|(_, label)| label).or_else(|| Some(short.to_string()))
+        find_desktop(short)
+            .map(|(_, label)| label)
+            .or_else(|| Some(short.to_string()))
     }
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     None
@@ -94,7 +102,13 @@ fn open_url_in_app(target: &str, app: &str) -> Result<String, String> {
 /// "youtube.com", "https://x.y/z", "spotify:search:...", "steam://..." → adres; boşluklu veya noktasız metin adres değildir.
 fn as_url(t: &str) -> Option<String> {
     const SCHEMES: &[&str] = &[
-        "http://", "https://", "spotify:", "steam://", "discord://", "mailto:", "vscode://",
+        "http://",
+        "https://",
+        "spotify:",
+        "steam://",
+        "discord://",
+        "mailto:",
+        "vscode://",
     ];
     if SCHEMES.iter().any(|s| t.starts_with(s)) {
         return Some(t.into());
@@ -113,12 +127,19 @@ fn runnable(p: &Path) -> bool {
     if p.is_dir() {
         return false;
     }
-    const EXT: &[&str] = &["exe", "bat", "cmd", "com", "ps1", "vbs", "msi", "lnk", "scr", "sh", "desktop", "appimage", "app", "command", "run", "bin"];
-    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    const EXT: &[&str] = &[
+        "exe", "bat", "cmd", "com", "ps1", "vbs", "msi", "lnk", "scr", "sh", "desktop", "appimage",
+        "app", "command", "run", "bin",
+    ];
+    let ext = p
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
     #[cfg(unix)]
     let exec_bit = {
         use std::os::unix::fs::PermissionsExt;
-        p.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+        p.metadata()
+            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
     };
     #[cfg(not(unix))]
     let exec_bit = false;
@@ -217,10 +238,15 @@ pub struct DesktopApp {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn open_app(name: &str) -> Result<String, String> {
-    let (file, label) = find_desktop(name).ok_or_else(|| format!("\"{name}\" adlı uygulama bulunamadı"))?;
+    let (file, label) =
+        find_desktop(name).ok_or_else(|| format!("\"{name}\" adlı uygulama bulunamadı"))?;
     // gio, Exec satırındaki alan kodlarını ve başlatma bildirimini kendisi işler (Exec'i biz çözmeyiz).
     let launched = run(Command::new("gio").arg("launch").arg(&file)).or_else(|_| {
-        let id = file.file_stem().unwrap_or_default().to_string_lossy().to_string();
+        let id = file
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
         run(Command::new("gtk-launch").arg(id))
     });
     launched.map(|_| format!("uygulama açıldı: {label}"))
@@ -228,13 +254,20 @@ fn open_app(name: &str) -> Result<String, String> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn desktop_dirs() -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let data_home = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".local/share"));
     let mut v = vec![data_home.join("applications")];
-    let sys = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
-    v.extend(sys.split(':').filter(|s| !s.is_empty()).map(|d| Path::new(d).join("applications")));
+    let sys =
+        std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    v.extend(
+        sys.split(':')
+            .filter(|s| !s.is_empty())
+            .map(|d| Path::new(d).join("applications")),
+    );
     v.push(data_home.join("flatpak/exports/share/applications"));
     v.push("/var/lib/flatpak/exports/share/applications".into());
     v.push("/var/lib/snapd/desktop/applications".into());
@@ -243,7 +276,9 @@ fn desktop_dirs() -> Vec<PathBuf> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 pub fn all_desktop_entries() -> Vec<DesktopApp> {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let user_dir = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".local/share"))
@@ -252,15 +287,25 @@ pub fn all_desktop_entries() -> Vec<DesktopApp> {
     let mut out = Vec::new();
     for dir in desktop_dirs() {
         let is_user = dir == user_dir || dir.starts_with(&home);
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in rd.flatten() {
             let path = e.path();
             if path.extension().is_none_or(|x| x != "desktop") || !seen.insert(e.file_name()) {
                 continue;
             }
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
-            let Some(d) = parse_entry(&text) else { continue };
-            let id = path.file_stem().unwrap_or_default().to_string_lossy().to_string();
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Some(d) = parse_entry(&text) else {
+                continue;
+            };
+            let id = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             let name = d.names.first().cloned().unwrap_or_else(|| id.clone());
             out.push(DesktopApp {
                 id,
@@ -316,8 +361,13 @@ struct Entry {
 /// `[Desktop Entry]` bölümünden adlar (Name, Name[xx]) ve ek eşleşmeler (GenericName, Comment, Keywords, Icon).
 /// Gizli, terminal ve uygulama dışı girdiler atlanır.
 fn parse_entry(text: &str) -> Option<Entry> {
-    let desk = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_uppercase();
-    let here = |v: &str| v.split(';').any(|d| !d.is_empty() && desk.split(':').any(|c| c == d.trim().to_uppercase()));
+    let desk = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_uppercase();
+    let here = |v: &str| {
+        v.split(';')
+            .any(|d| !d.is_empty() && desk.split(':').any(|c| c == d.trim().to_uppercase()))
+    };
     let mut in_main = false;
     let mut names = vec![];
     let mut generic_name = String::new();
@@ -331,7 +381,9 @@ fn parse_entry(text: &str) -> Option<Entry> {
             in_main = line == "[Desktop Entry]";
             continue;
         }
-        let Some((k, v)) = line.split_once('=').filter(|_| in_main) else { continue };
+        let Some((k, v)) = line.split_once('=').filter(|_| in_main) else {
+            continue;
+        };
         let is_default = !k.contains('[');
         let base = k.split('[').next().unwrap_or(k).trim();
         match base {
@@ -346,11 +398,17 @@ fn parse_entry(text: &str) -> Option<Entry> {
                     names.push(v.trim().to_string());
                 }
             }
-            "GenericName" if is_default || generic_name.is_empty() => generic_name = v.trim().to_string(),
+            "GenericName" if is_default || generic_name.is_empty() => {
+                generic_name = v.trim().to_string()
+            }
             "Comment" if is_default || comment.is_empty() => comment = v.trim().to_string(),
             "Icon" if is_default => icon = v.trim().to_string(),
             "StartupWMClass" if is_default => wm_class = v.trim().to_string(),
-            "Keywords" => keywords.extend(v.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
+            "Keywords" => keywords.extend(
+                v.split(';')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+            ),
             _ => {}
         }
     }
@@ -369,7 +427,10 @@ fn open_app(name: &str) -> Result<String, String> {
     let resolved = crate::memory::Memory::load().resolve_alias(name);
     let target = resolved.as_deref().unwrap_or(name);
     // `open -a` adı Launch Services'te arar; açıksa uygulamayı öne getirir.
-    let ok = Command::new("open").args(["-a", target]).status().map_err(|e| e.to_string())?;
+    let ok = Command::new("open")
+        .args(["-a", target])
+        .status()
+        .map_err(|e| e.to_string())?;
     if ok.success() {
         Ok(format!("uygulama açıldı: {target}"))
     } else {
@@ -391,7 +452,10 @@ fn open_app(name: &str) -> Result<String, String> {
         .output()
         .map_err(|e| e.to_string())?;
     if o.status.success() {
-        Ok(format!("uygulama açıldı: {}", String::from_utf8_lossy(&o.stdout).trim()))
+        Ok(format!(
+            "uygulama açıldı: {}",
+            String::from_utf8_lossy(&o.stdout).trim()
+        ))
     } else {
         Err(format!("\"{target}\" adlı uygulama bulunamadı"))
     }
@@ -418,7 +482,10 @@ pub fn quick(text: &str) -> Option<String> {
             }
             expanded.push(c.clone());
         }
-        let found: Vec<_> = expanded.iter().filter_map(|c| find_desktop(c).map(|(p, n)| (score_of(c, &n, &p), p, n))).collect();
+        let found: Vec<_> = expanded
+            .iter()
+            .filter_map(|c| find_desktop(c).map(|(p, n)| (score_of(c, &n, &p), p, n)))
+            .collect();
         let wins = crate::focus::read_windows();
         if let Some((_, p, n)) = found.iter().find(|f| f.0 == 100) {
             if let Some(w) = crate::focus::find_window(&wins, n) {
@@ -428,11 +495,20 @@ pub fn quick(text: &str) -> Option<String> {
             }
             return launch_desktop(p, n).ok().map(|_| format!("{n} açıldı."));
         }
-        if let Some(r) = cands.iter().find_map(|c| site(c)).and_then(|u| spawn_opener(u).ok().map(|_| u)) {
+        if let Some(r) = cands
+            .iter()
+            .find_map(|c| site(c))
+            .and_then(|u| spawn_opener(u).ok().map(|_| u))
+        {
             return Some(format!("{} açıldı.", r.trim_start_matches("https://")));
         }
         if let Some(d) = cands.iter().find_map(|c| folder(c)) {
-            return spawn_opener(&d.display().to_string()).ok().map(|_| format!("{} klasörü açıldı.", d.file_name().unwrap_or_default().to_string_lossy()));
+            return spawn_opener(&d.display().to_string()).ok().map(|_| {
+                format!(
+                    "{} klasörü açıldı.",
+                    d.file_name().unwrap_or_default().to_string_lossy()
+                )
+            });
         }
         if let Some((_, p, n)) = found.iter().find(|f| f.0 >= 80) {
             if let Some(w) = crate::focus::find_window(&wins, n) {
@@ -445,15 +521,23 @@ pub fn quick(text: &str) -> Option<String> {
     }
     #[cfg(not(all(unix, not(target_os = "macos"))))]
     if let Some(u) = cands.iter().find_map(|c| site(c)) {
-        return spawn_opener(u).ok().map(|_| format!("{} açıldı.", u.trim_start_matches("https://")));
+        return spawn_opener(u)
+            .ok()
+            .map(|_| format!("{} açıldı.", u.trim_start_matches("https://")));
     }
     let url = as_url(&target)?;
-    spawn_opener(&url).ok().map(|_| format!("{} açıldı.", url.trim_start_matches("https://")))
+    spawn_opener(&url)
+        .ok()
+        .map(|_| format!("{} açıldı.", url.trim_start_matches("https://")))
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn score_of(q: &str, name: &str, p: &Path) -> u32 {
-    let id = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+    let id = p
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_string();
     score(q, &[name, id.rsplit('.').next().unwrap_or(&id)], &[])
 }
 
@@ -461,7 +545,11 @@ fn score_of(q: &str, name: &str, p: &Path) -> u32 {
 fn launch_desktop(file: &Path, label: &str) -> Result<String, String> {
     run(Command::new("gio").arg("launch").arg(file))
         .or_else(|_| {
-            let id = file.file_stem().unwrap_or_default().to_string_lossy().to_string();
+            let id = file
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             run(Command::new("gtk-launch").arg(id))
         })
         .map(|_| label.to_string())
@@ -470,42 +558,96 @@ fn launch_desktop(file: &Path, label: &str) -> Result<String, String> {
 /// Sözden açılacak hedef: Türkçe "<hedef> aç / açar mısın / başlat", İngilizce "open/launch <hedef>".
 /// Bağlaç veya virgül varsa (birden çok iş) ya da hedef uzunsa hızlı yol kullanılmaz.
 pub fn open_intent(text: &str) -> Option<String> {
-    let t = text.trim().trim_end_matches(['.', '!', '?', ' ', '。', '！', '？', '؟']).to_lowercase();
+    let t = text
+        .trim()
+        .trim_end_matches(['.', '!', '?', ' ', '。', '！', '？', '؟'])
+        .to_lowercase();
     if t.contains([',', ';', '，', '、', '،']) {
         return None;
     }
     // Boşluksuz diller: "打开YouTube", "YouTubeを開いて(ください)".
     for p in ["打开", "打開"] {
         if let Some(rest) = t.strip_prefix(p) {
-            return (!rest.trim().is_empty() && !rest.contains(['和', '然'])).then(|| rest.trim().to_string());
+            return (!rest.trim().is_empty() && !rest.contains(['和', '然']))
+                .then(|| rest.trim().to_string());
         }
     }
     for suf in ["を開いてください", "を開いて", "を起動して"] {
         if let Some(rest) = t.strip_suffix(suf) {
-            return (!rest.trim().is_empty() && !rest.contains(['と', 'て'])).then(|| rest.trim().to_string());
+            return (!rest.trim().is_empty() && !rest.contains(['と', 'て']))
+                .then(|| rest.trim().to_string());
         }
     }
     let words: Vec<&str> = t.split_whitespace().collect();
     const JOIN: &[&str] = &[
-        "ve", "sonra", "ardından", "and", "then", "da", "de", "ile", "und", "dann", "y", "luego", "et", "puis", "e", "poi",
-        "en", "i", "и", "потом", "затем", "і", "و", "ثم",
+        "ve",
+        "sonra",
+        "ardından",
+        "and",
+        "then",
+        "da",
+        "de",
+        "ile",
+        "und",
+        "dann",
+        "y",
+        "luego",
+        "et",
+        "puis",
+        "e",
+        "poi",
+        "en",
+        "i",
+        "и",
+        "потом",
+        "затем",
+        "і",
+        "و",
+        "ثم",
     ];
     if words.len() < 2 || words.len() > 6 || words.iter().any(|w| JOIN.contains(w)) {
         return None;
     }
     const TAILS: &[&[&str]] = &[
-        &["açar", "mısın"], &["açabilir", "misin"], &["aç", "lütfen"], &["lütfen", "aç"], &["aç"], &["açsana"],
-        &["başlat"], &["çalıştır"], &["열어줘"], &["열어"], &["실행해줘"],
+        &["açar", "mısın"],
+        &["açabilir", "misin"],
+        &["aç", "lütfen"],
+        &["lütfen", "aç"],
+        &["aç"],
+        &["açsana"],
+        &["başlat"],
+        &["çalıştır"],
+        &["열어줘"],
+        &["열어"],
+        &["실행해줘"],
     ];
     // Fiil başta: en, de, es, fr, it, pt, nl, pl, ru, uk, ar.
     const HEADS: &[&str] = &[
-        "open", "launch", "start", "öffne", "starte", "abre", "abra", "ouvre", "lance", "apri", "avvia", "otwórz",
-        "uruchom", "открой", "запусти", "відкрий", "افتح", "شغل",
+        "open",
+        "launch",
+        "start",
+        "öffne",
+        "starte",
+        "abre",
+        "abra",
+        "ouvre",
+        "lance",
+        "apri",
+        "avvia",
+        "otwórz",
+        "uruchom",
+        "открой",
+        "запусти",
+        "відкрий",
+        "افتح",
+        "شغل",
     ];
     let target = if HEADS.contains(&words[0]) {
         words[1..].join(" ")
     } else {
-        let tail = TAILS.iter().find(|tl| words.len() > tl.len() && words.ends_with(tl))?;
+        let tail = TAILS
+            .iter()
+            .find(|tl| words.len() > tl.len() && words.ends_with(tl))?;
         words[..words.len() - tail.len()].join(" ")
     };
     (!target.is_empty() && target.split_whitespace().count() <= 4).then_some(target)
@@ -514,7 +656,18 @@ pub fn open_intent(text: &str) -> Option<String> {
 /// Türkçe ek: "zen'i" → "zen"; kesme yoksa son kelimeden belirtme eki denenir ("discordu" → "discord").
 /// "klasörünü/uygulamasını" gibi tamlayıcılar atılır.
 fn candidates(target: &str) -> Vec<String> {
-    const NOUNS: &[&str] = &["uygulamasını", "uygulamasini", "uygulaması", "programını", "klasörünü", "klasörü", "sitesini", "sitesi", "app", "folder"];
+    const NOUNS: &[&str] = &[
+        "uygulamasını",
+        "uygulamasini",
+        "uygulaması",
+        "programını",
+        "klasörünü",
+        "klasörü",
+        "sitesini",
+        "sitesi",
+        "app",
+        "folder",
+    ];
     let mut words: Vec<&str> = target.split_whitespace().collect();
     if words.len() > 1 && NOUNS.contains(words.last().unwrap()) {
         words.pop();
@@ -530,7 +683,9 @@ fn candidates(target: &str) -> Vec<String> {
     let joined = words.join(" ");
     out.push(joined.clone());
     let last = words.last().copied().unwrap_or("");
-    for suf in ["nı", "ni", "nu", "nü", "yı", "yi", "yu", "yü", "ı", "i", "u", "ü", "leri", "ları"] {
+    for suf in [
+        "nı", "ni", "nu", "nü", "yı", "yi", "yu", "yü", "ı", "i", "u", "ü", "leri", "ları",
+    ] {
         if let Some(stem) = last.strip_suffix(suf).filter(|s| s.chars().count() >= 2) {
             let mut w = words.clone();
             w.pop();
@@ -546,7 +701,17 @@ fn site(name: &str) -> Option<&'static str> {
     let f = fold(name);
     site_exact(&f).or_else(|| {
         // Whisper yazım hatası ("goggle", "yotube"): uzun site adlarında 1-2 harf farkı tolere edilir.
-        const FUZZY: &[&str] = &["google", "youtube", "github", "instagram", "reddit", "chatgpt", "whatsapp", "netflix", "twitch"];
+        const FUZZY: &[&str] = &[
+            "google",
+            "youtube",
+            "github",
+            "instagram",
+            "reddit",
+            "chatgpt",
+            "whatsapp",
+            "netflix",
+            "twitch",
+        ];
         FUZZY
             .iter()
             .find(|k| f.len() >= 5 && edits(&f, k) <= if k.len() >= 7 { 2 } else { 1 })
@@ -561,7 +726,11 @@ pub fn edits(a: &str, b: &str) -> usize {
     for (i, ca) in a.iter().enumerate() {
         let mut cur = vec![i + 1];
         for (j, cb) in b.iter().enumerate() {
-            cur.push((prev[j] + (ca != cb) as usize).min(prev[j + 1] + 1).min(cur[j] + 1));
+            cur.push(
+                (prev[j] + (ca != cb) as usize)
+                    .min(prev[j + 1] + 1)
+                    .min(cur[j] + 1),
+            );
         }
         prev = cur;
     }
@@ -570,8 +739,12 @@ pub fn edits(a: &str, b: &str) -> usize {
 
 fn site_exact(f: &str) -> Option<&'static str> {
     Some(match f {
-        "google" | "гугл" | "جوجل" | "구글" | "グーグル" | "谷歌" => "https://www.google.com",
-        "youtube" | "ютуб" | "يوتيوب" | "유튜브" | "ユーチューブ" | "油管" => "https://www.youtube.com",
+        "google" | "гугл" | "جوجل" | "구글" | "グーグル" | "谷歌" => {
+            "https://www.google.com"
+        }
+        "youtube" | "ютуб" | "يوتيوب" | "유튜브" | "ユーチューブ" | "油管" => {
+            "https://www.youtube.com"
+        }
         "gmail" | "eposta" | "mail" => "https://mail.google.com",
         "github" => "https://github.com",
         "twitter" | "x" => "https://x.com",
@@ -591,13 +764,32 @@ fn site_exact(f: &str) -> Option<&'static str> {
 #[cfg(all(unix, not(target_os = "macos")))]
 fn folder(name: &str) -> Option<PathBuf> {
     let (xdg, en) = match fold(name).as_str() {
-        "indirilenler" | "indirilen" | "downloads" | "telechargements" | "descargas" | "scaricati" | "загрузки" => ("DOWNLOAD", "Downloads"),
-        "belgeler" | "belgelerim" | "documents" | "dokumente" | "documentos" | "documenti" | "документы" => ("DOCUMENTS", "Documents"),
-        "resimler" | "resimlerim" | "pictures" | "bilder" | "images" | "imagenes" | "immagini" | "изображения" => ("PICTURES", "Pictures"),
-        "muzik" | "muzikler" | "music" | "musik" | "musique" | "musica" | "музыка" => ("MUSIC", "Music"),
+        "indirilenler" | "indirilen" | "downloads" | "telechargements" | "descargas"
+        | "scaricati" | "загрузки" => ("DOWNLOAD", "Downloads"),
+        "belgeler" | "belgelerim" | "documents" | "dokumente" | "documentos" | "documenti"
+        | "документы" => ("DOCUMENTS", "Documents"),
+        "resimler"
+        | "resimlerim"
+        | "pictures"
+        | "bilder"
+        | "images"
+        | "imagenes"
+        | "immagini"
+        | "изображения" => ("PICTURES", "Pictures"),
+        "muzik" | "muzikler" | "music" | "musik" | "musique" | "musica" | "музыка" => {
+            ("MUSIC", "Music")
+        }
         "videolar" | "videos" | "видео" => ("VIDEOS", "Videos"),
-        "masaustu" | "desktop" | "schreibtisch" | "bureau" | "escritorio" | "scrivania" | "рабочийстол" => ("DESKTOP", "Desktop"),
-        "ev" | "evklasoru" | "home" | "inicio" | "дом" => return std::env::var_os("HOME").map(PathBuf::from),
+        "masaustu"
+        | "desktop"
+        | "schreibtisch"
+        | "bureau"
+        | "escritorio"
+        | "scrivania"
+        | "рабочийстол" => ("DESKTOP", "Desktop"),
+        "ev" | "evklasoru" | "home" | "inicio" | "дом" => {
+            return std::env::var_os("HOME").map(PathBuf::from)
+        }
         _ => return None,
     };
     let out = Command::new("xdg-user-dir").arg(xdg).output().ok();
@@ -614,21 +806,41 @@ mod tests {
 
     #[test]
     fn hizli_yol_niyeti() {
-        assert_eq!(open_intent("Zen Browser'ı aç").as_deref(), Some("zen browser'ı"));
-        assert_eq!(open_intent("discordu açar mısın?").as_deref(), Some("discordu"));
+        assert_eq!(
+            open_intent("Zen Browser'ı aç").as_deref(),
+            Some("zen browser'ı")
+        );
+        assert_eq!(
+            open_intent("discordu açar mısın?").as_deref(),
+            Some("discordu")
+        );
         assert_eq!(open_intent("open Spotify").as_deref(), Some("spotify"));
         assert_eq!(open_intent("Google'ı aç.").as_deref(), Some("google'ı"));
-        assert_eq!(open_intent("Discord'u aç ve Ali'ye yaz"), None, "birden çok iş ajana gider");
+        assert_eq!(
+            open_intent("Discord'u aç ve Ali'ye yaz"),
+            None,
+            "birden çok iş ajana gider"
+        );
         assert_eq!(open_intent("Discord'u aç, Ali'ye yaz"), None);
         assert_eq!(open_intent("aç"), None);
         assert_eq!(open_intent("bana bugünün haberlerini anlat"), None);
-        assert_eq!(open_intent("youtube'da kedi videosu aç"), Some("youtube'da kedi videosu".into()));
+        assert_eq!(
+            open_intent("youtube'da kedi videosu aç"),
+            Some("youtube'da kedi videosu".into())
+        );
         assert_eq!(open_intent("Öffne Spotify").as_deref(), Some("spotify"));
-        assert_eq!(open_intent("Abre YouTube, por favor"), None, "virgül: ajana");
+        assert_eq!(
+            open_intent("Abre YouTube, por favor"),
+            None,
+            "virgül: ajana"
+        );
         assert_eq!(open_intent("Открой Telegram").as_deref(), Some("telegram"));
         assert_eq!(open_intent("افتح يوتيوب").as_deref(), Some("يوتيوب"));
         assert_eq!(open_intent("打开YouTube").as_deref(), Some("youtube"));
-        assert_eq!(open_intent("YouTubeを開いてください").as_deref(), Some("youtube"));
+        assert_eq!(
+            open_intent("YouTubeを開いてください").as_deref(),
+            Some("youtube")
+        );
         assert_eq!(open_intent("유튜브 열어줘").as_deref(), Some("유튜브"));
         assert_eq!(open_intent("Öffne Spotify und spiel Musik"), None, "iki iş");
     }
@@ -636,13 +848,20 @@ mod tests {
     #[test]
     fn turkce_ek_ayiklanir() {
         assert_eq!(candidates("zen browser'ı"), ["zen browser"]);
-        assert!(candidates("youtube'da kedi videosu").is_empty(), "arama içeren istek ajana gider");
+        assert!(
+            candidates("youtube'da kedi videosu").is_empty(),
+            "arama içeren istek ajana gider"
+        );
         assert!(candidates("dolphin'de belgeler klasörünü").is_empty());
         assert!(candidates("discordu").contains(&"discord".to_string()));
         assert!(candidates("spotifyı").contains(&"spotify".to_string()));
         assert!(candidates("indirilenler klasörünü").contains(&"indirilenler".to_string()));
         assert_eq!(site("Google"), Some("https://www.google.com"));
-        assert_eq!(site("Goggle"), Some("https://www.google.com"), "Whisper yazım hatası");
+        assert_eq!(
+            site("Goggle"),
+            Some("https://www.google.com"),
+            "Whisper yazım hatası"
+        );
         assert_eq!(site("yotubeu"), Some("https://www.youtube.com"));
         assert_eq!(site("gogle"), Some("https://www.google.com"));
         assert_eq!(site("good"), None, "kısa ve uzak kelime eşleşmez");
@@ -653,10 +872,19 @@ mod tests {
 
     #[test]
     fn adres_ayirt_edilir() {
-        assert_eq!(as_url("youtube.com").as_deref(), Some("https://youtube.com"));
-        assert_eq!(as_url("github.com/a/b").as_deref(), Some("https://github.com/a/b"));
+        assert_eq!(
+            as_url("youtube.com").as_deref(),
+            Some("https://youtube.com")
+        );
+        assert_eq!(
+            as_url("github.com/a/b").as_deref(),
+            Some("https://github.com/a/b")
+        );
         assert_eq!(as_url("http://x.io").as_deref(), Some("http://x.io"));
-        assert_eq!(as_url("spotify:search:Tanerman").as_deref(), Some("spotify:search:Tanerman"));
+        assert_eq!(
+            as_url("spotify:search:Tanerman").as_deref(),
+            Some("spotify:search:Tanerman")
+        );
         assert_eq!(as_url("Zen Browser"), None);
         assert_eq!(as_url("discord"), None);
         assert_eq!(as_url("dosya.1"), None);
@@ -666,7 +894,10 @@ mod tests {
     fn uygulama_puani() {
         assert_eq!(score("zen", &["Zen Browser", "zen"], &[]), 100);
         assert_eq!(score("zen browser", &["Zen Browser"], &[]), 100);
-        assert_eq!(score("Dosya Yöneticisi", &["Dolphin"], &["Dosya Yöneticisi"]), 40);
+        assert_eq!(
+            score("Dosya Yöneticisi", &["Dolphin"], &["Dosya Yöneticisi"]),
+            40
+        );
         assert_eq!(score("spotify", &["Spotify"], &[]), 100);
         assert_eq!(score("x", &["X"], &[]), 0, "tek harf eşleşmez");
         assert_eq!(fold("İnternet Tarayıcısı"), "internettarayicisi");
@@ -688,8 +919,14 @@ mod tests {
         let e = parse_entry("[Desktop Entry]\nType=Application\nName=Zen Browser\nName[tr]=Zen Tarayıcı\nKeywords=web;browser;\nExec=zen %u\n[Desktop Action new]\nName=Yeni pencere\n").unwrap();
         assert_eq!(e.names, ["Zen Browser", "Zen Tarayıcı"]);
         assert_eq!(e.keywords, ["web", "browser"]);
-        assert_eq!(score("herder", &["Herdr"], &[]), 55, "yakın yazım (Whisper kayması)");
-        assert!(parse_entry("[Desktop Entry]\nType=Application\nName=X\nNoDisplay=true\n").is_none());
+        assert_eq!(
+            score("herder", &["Herdr"], &[]),
+            55,
+            "yakın yazım (Whisper kayması)"
+        );
+        assert!(
+            parse_entry("[Desktop Entry]\nType=Application\nName=X\nNoDisplay=true\n").is_none()
+        );
         assert!(parse_entry("[Desktop Entry]\nType=Link\nName=X\n").is_none());
     }
 }

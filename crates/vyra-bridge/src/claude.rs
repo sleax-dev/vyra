@@ -40,7 +40,12 @@ pub fn models() -> Vec<ModelOpt> {
             "En hızlı, ucuz: sesli komut için önerilir",
         ),
         ("sonnet", "Sonnet 5.5", "claude-sonnet-5-5", "Dengeli"),
-        ("opus", "Opus 5.5", "claude-opus-5-5", "En güçlü, daha yavaş"),
+        (
+            "opus",
+            "Opus 5.5",
+            "claude-opus-5-5",
+            "En güçlü, daha yavaş",
+        ),
         (
             "fable",
             "Fable 5.2",

@@ -186,7 +186,11 @@ impl Vad {
             }
         }
         // İnsan sesi soluk alır, kelimeler arasında düşer; hiç düşmeyen ses gürültüdür.
-        self.since_dip = if rms < thr * 1.6 { 0 } else { self.since_dip + 1 };
+        self.since_dip = if rms < thr * 1.6 {
+            0
+        } else {
+            self.since_dip + 1
+        };
         if self.since_dip >= STATIONARY_FRAMES {
             self.noise = self.ema / 2.5; // eşik bu seviyenin biraz üstüne çıkar, aynı gürültü bir daha tetiklemez
             self.reset_speech();
@@ -254,13 +258,41 @@ mod tests {
         s.extend(tone(0.8, 0.2)); // devam: Resume
         s.extend(tone(1.0, 0.0005)); // bitiş: Pause, sonra Utterance
         let ev = run(&mut v, &s);
-        let pauses: Vec<&Vec<f32>> = ev.iter().filter_map(|e| if let VadEvent::Pause(p) = e { Some(p) } else { None }).collect();
+        let pauses: Vec<&Vec<f32>> = ev
+            .iter()
+            .filter_map(|e| {
+                if let VadEvent::Pause(p) = e {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+            .collect();
         assert_eq!(pauses.len(), 2);
         assert_eq!(ev.iter().filter(|e| **e == VadEvent::Resume).count(), 1);
-        let last = ev.iter().rev().find_map(|e| if let VadEvent::Utterance(u) = e { Some(u) } else { None }).unwrap();
-        assert_eq!(pauses[1], last, "erken alınan ses bitişteki sesle birebir aynı");
-        let i_pause = ev.iter().rposition(|e| matches!(e, VadEvent::Pause(_))).unwrap();
-        let i_utt = ev.iter().rposition(|e| matches!(e, VadEvent::Utterance(_))).unwrap();
+        let last = ev
+            .iter()
+            .rev()
+            .find_map(|e| {
+                if let VadEvent::Utterance(u) = e {
+                    Some(u)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            pauses[1], last,
+            "erken alınan ses bitişteki sesle birebir aynı"
+        );
+        let i_pause = ev
+            .iter()
+            .rposition(|e| matches!(e, VadEvent::Pause(_)))
+            .unwrap();
+        let i_utt = ev
+            .iter()
+            .rposition(|e| matches!(e, VadEvent::Utterance(_)))
+            .unwrap();
         assert!(i_pause < i_utt && !ev[i_pause..i_utt].contains(&VadEvent::Resume));
     }
 
@@ -274,7 +306,11 @@ mod tests {
         let utt = utterances(&ev);
         assert_eq!(utt.len(), 1);
         // ~1 sn konuşma + 0,2 sn kalan sessizlik + ön pay; 0,6 sn'lik bitiş sessizliği kırpılmış olmalı
-        assert!(utt[0] > RATE && utt[0] < 3 * RATE / 2 + RATE / 4, "{}", utt[0]);
+        assert!(
+            utt[0] > RATE && utt[0] < 3 * RATE / 2 + RATE / 4,
+            "{}",
+            utt[0]
+        );
         assert!(ev.contains(&VadEvent::SpeechStart));
     }
 

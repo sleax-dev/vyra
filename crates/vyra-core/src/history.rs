@@ -26,7 +26,12 @@ pub fn add(q: &str, a: &str, via: &str) {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let e = Entry { t, q: q.trim().into(), a: a.trim().into(), via: via.into() };
+    let e = Entry {
+        t,
+        q: q.trim().into(),
+        a: a.trim().into(),
+        via: via.into(),
+    };
     if e.q.is_empty() {
         return;
     }
@@ -86,13 +91,22 @@ mod tests {
         let p = std::env::temp_dir().join(format!("vyra-hist-{}.jsonl", std::process::id()));
         let _ = std::fs::remove_file(&p);
         for i in 0..(KEEP * 2 + 5) {
-            let e = Entry { t: i as u64, q: format!("s{i}"), a: "y".into(), via: "agent".into() };
+            let e = Entry {
+                t: i as u64,
+                q: format!("s{i}"),
+                a: "y".into(),
+                via: "agent".into(),
+            };
             add_at(&p, &e).unwrap();
         }
         std::fs::write(&p, std::fs::read_to_string(&p).unwrap() + "bozuk satır\n").unwrap();
         let v = list_at(&p);
         assert_eq!(v.len(), KEEP);
-        assert_eq!(v[0].q, format!("s{}", KEEP * 2 + 4), "en yeni önce, bozuk satır atlanır");
+        assert_eq!(
+            v[0].q,
+            format!("s{}", KEEP * 2 + 4),
+            "en yeni önce, bozuk satır atlanır"
+        );
         let _ = std::fs::remove_file(&p);
     }
 }

@@ -240,7 +240,11 @@ fn is_blocked_key(combo: &str) -> bool {
     if ctrl && alt && matches!(key.as_str(), "delete" | "del" | "backspace") {
         return true;
     }
-    if ctrl && alt && key.starts_with('f') && key[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) {
+    if ctrl
+        && alt
+        && key.starts_with('f')
+        && key[1..].parse::<u8>().is_ok_and(|n| (1..=12).contains(&n))
+    {
         return true;
     }
     false
@@ -249,17 +253,37 @@ fn is_blocked_key(combo: &str) -> bool {
 /// Universal shortcut hints across desktop app categories (0-click accuracy).
 fn app_shortcut_hint(text: &str) -> &'static str {
     let l = text.to_lowercase();
-    if l.contains("discord") || l.contains("slack") || l.contains("teams") || l.contains("element") {
+    if l.contains("discord") || l.contains("slack") || l.contains("teams") || l.contains("element")
+    {
         " | hint: use snapshot(app) + click(id) for tabs/sections/profiles; Ctrl+K only for jumping to a named DM/channel"
-    } else if l.contains("spotify") || l.contains("vlc") || l.contains("mpv") || l.contains("rhythmbox") {
+    } else if l.contains("spotify")
+        || l.contains("vlc")
+        || l.contains("mpv")
+        || l.contains("rhythmbox")
+    {
         " | hint: use media tool for playback/volume; snapshot/screenshot for playlists/tabs"
-    } else if l.contains("zen") || l.contains("firefox") || l.contains("chrome") || l.contains("brave") || l.contains("edge") || l.contains("vivaldi") {
+    } else if l.contains("zen")
+        || l.contains("firefox")
+        || l.contains("chrome")
+        || l.contains("brave")
+        || l.contains("edge")
+        || l.contains("vivaldi")
+    {
         " | hint: Ctrl+Tab (tab), Ctrl+L (URL), Ctrl+Shift+T (reopen), Ctrl+F (find); web video: k/Space, m, f"
     } else if l.contains("whatsapp") || l.contains("whatsie") || l.contains("telegram") {
         " | hint: use snapshot(app, query) + click(id); Ctrl+F only for search"
-    } else if l.contains("code") || l.contains("cursor") || l.contains("obsidian") || l.contains("zed") || l.contains("kate") {
+    } else if l.contains("code")
+        || l.contains("cursor")
+        || l.contains("obsidian")
+        || l.contains("zed")
+        || l.contains("kate")
+    {
         " | hint: Ctrl+P (open file), Ctrl+Shift+P (commands), Ctrl+S (save)"
-    } else if l.contains("dolphin") || l.contains("nautilus") || l.contains("thunar") || l.contains("nemo") {
+    } else if l.contains("dolphin")
+        || l.contains("nautilus")
+        || l.contains("thunar")
+        || l.contains("nemo")
+    {
         " | hint: Ctrl+L (path), Ctrl+F (find), Alt+Left (back)"
     } else {
         ""
@@ -277,13 +301,18 @@ fn resolve_xy(
 ) -> Result<(i32, i32), String> {
     if let (Some(mon), Some(nx), Some(ny)) = (monitor.filter(|s| !s.trim().is_empty()), rx, ry) {
         if nx > 1000 || ny > 1000 {
-            return Err(format!("rx/ry 0..1000 aralığında olmalı (verilen: {nx},{ny})"));
+            return Err(format!(
+                "rx/ry 0..1000 aralığında olmalı (verilen: {nx},{ny})"
+            ));
         }
         let active = vyra_core::focus::read().map(|f| f.output);
         #[cfg(target_os = "linux")]
         let found = vyra_body::linux::resolve_monitor(ms, mon, active.as_deref());
         #[cfg(not(target_os = "linux"))]
-        let found = ms.iter().find(|m| m.name.eq_ignore_ascii_case(mon)).or_else(|| ms.first());
+        let found = ms
+            .iter()
+            .find(|m| m.name.eq_ignore_ascii_case(mon))
+            .or_else(|| ms.first());
         let m = found.ok_or_else(|| format!("\"{mon}\" monitörü bulunamadı"))?;
         let gx = m.x + ((m.width.saturating_sub(1)) as i64 * nx as i64 / 1000) as i32;
         let gy = m.y + ((m.height.saturating_sub(1)) as i64 * ny as i64 / 1000) as i32;
@@ -299,7 +328,16 @@ fn resolve_xy(
         if !on_any {
             let ranges: Vec<String> = ms
                 .iter()
-                .map(|m| format!("{}: x={}..{}, y={}..{}", m.name, m.x, m.x + m.width, m.y, m.y + m.height))
+                .map(|m| {
+                    format!(
+                        "{}: x={}..{}, y={}..{}",
+                        m.name,
+                        m.x,
+                        m.x + m.width,
+                        m.y,
+                        m.y + m.height
+                    )
+                })
                 .collect();
             return Err(format!(
                 "REDDEDİLDİ: ({gx},{gy}) hiçbir ekranın içinde değil (ölü bölge). Geçerli aralıklar: {}",
@@ -339,9 +377,7 @@ fn guard_click_point(
         let fc = vyra_core::launch::fold(&w.class);
         let ft = vyra_core::launch::fold(&w.caption);
         !fc.contains("vyra")
-            && (fc.contains(&fq)
-                || ft.contains(&fq)
-                || (!fc.is_empty() && fq.contains(&fc)))
+            && (fc.contains(&fq) || ft.contains(&fq) || (!fc.is_empty() && fq.contains(&fc)))
     };
     let matching_wins: Vec<&vyra_core::focus::WindowInfo> =
         wins.iter().filter(|w| matches_want(w)).collect();
@@ -354,7 +390,14 @@ fn guard_click_point(
     let hit = wins
         .iter()
         .find(|w| !w.class.to_lowercase().contains("vyra") && contains(w))
-        .map(|w| format!("{} \"{}\" ({})", w.class, w.caption.chars().take(35).collect::<String>(), w.output))
+        .map(|w| {
+            format!(
+                "{} \"{}\" ({})",
+                w.class,
+                w.caption.chars().take(35).collect::<String>(),
+                w.output
+            )
+        })
         .unwrap_or_else(|| "masaüstü".into());
     let target_desc: Vec<String> = matching_wins
         .iter()
@@ -405,10 +448,17 @@ fn clipboard_write(txt: &str) -> Result<(), String> {
     {
         let esc = txt.replace('\'', "''");
         let st = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &format!("Set-Clipboard -Value '{esc}'")])
+            .args([
+                "-NoProfile",
+                "-Command",
+                &format!("Set-Clipboard -Value '{esc}'"),
+            ])
             .status()
             .map_err(|e| format!("Set-Clipboard çalıştırılamadı: {e}"))?;
-        return st.success().then_some(()).ok_or_else(|| "panoya yazılamadı".into());
+        return st
+            .success()
+            .then_some(())
+            .ok_or_else(|| "panoya yazılamadı".into());
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -439,7 +489,10 @@ fn clipboard_read() -> Result<String, String> {
             .output()
             .map_err(|e| format!("pbpaste çalıştırılamadı: {e}"))?;
         return Ok(if o.status.success() {
-            String::from_utf8_lossy(&o.stdout).chars().take(4000).collect()
+            String::from_utf8_lossy(&o.stdout)
+                .chars()
+                .take(4000)
+                .collect()
         } else {
             "(pano boş)".into()
         });
@@ -451,7 +504,10 @@ fn clipboard_read() -> Result<String, String> {
             .output()
             .map_err(|e| format!("Get-Clipboard çalıştırılamadı: {e}"))?;
         return Ok(if o.status.success() {
-            String::from_utf8_lossy(&o.stdout).chars().take(4000).collect()
+            String::from_utf8_lossy(&o.stdout)
+                .chars()
+                .take(4000)
+                .collect()
         } else {
             "(pano boş)".into()
         });
@@ -461,10 +517,17 @@ fn clipboard_read() -> Result<String, String> {
         let out = Command::new("wl-paste")
             .arg("--no-newline")
             .output()
-            .or_else(|_| Command::new("xclip").args(["-o", "-selection", "clipboard"]).output())
+            .or_else(|_| {
+                Command::new("xclip")
+                    .args(["-o", "-selection", "clipboard"])
+                    .output()
+            })
             .map_err(|e| format!("pano okunamadı: {e}"))?;
         Ok(if out.status.success() {
-            String::from_utf8_lossy(&out.stdout).chars().take(4000).collect()
+            String::from_utf8_lossy(&out.stdout)
+                .chars()
+                .take(4000)
+                .collect()
         } else {
             "(pano boş)".into()
         })
@@ -619,7 +682,11 @@ impl Vyra {
                     return Ok(fail(e));
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
-                let paste_combo = if cfg!(target_os = "macos") { "cmd+v" } else { "ctrl+v" };
+                let paste_combo = if cfg!(target_os = "macos") {
+                    "cmd+v"
+                } else {
+                    "ctrl+v"
+                };
                 return Ok(match self.run(move |b| b.key(paste_combo)).await {
                     Ok(()) => text("kopyalandı ve yapıştırıldı"),
                     Err(e) => fail(e),
@@ -641,7 +708,9 @@ impl Vyra {
         )
     }
 
-    #[tool(description = "Take coordinate-ruled screenshot (use only when needed; zoom_x/zoom_y for 1:1 crop).")]
+    #[tool(
+        description = "Take coordinate-ruled screenshot (use only when needed; zoom_x/zoom_y for 1:1 crop)."
+    )]
     async fn screenshot(
         &self,
         Parameters(a): Parameters<ScreenshotArgs>,
@@ -672,26 +741,29 @@ impl Vyra {
             });
         }
         let mon_arg = a.monitor.clone();
-        let restricted = mon_arg.is_none() && vyra_core::settings::Settings::load().vision_mode() != "all";
+        let restricted =
+            mon_arg.is_none() && vyra_core::settings::Settings::load().vision_mode() != "all";
         let all_ms = self.run(|b| b.monitors()).await.ok().unwrap_or_default();
-        Ok(match self.run(move |b| b.screenshots(mon_arg.as_deref())).await {
-            Ok(shots) => {
-                self.saw();
-                let mut blocks = Vec::with_capacity(shots.len() * 2 + 1);
-                let shown: Vec<&str> = shots.iter().filter_map(|s| s.monitor.as_deref()).collect();
-                let others: Vec<String> = all_ms
-                    .iter()
-                    .filter(|m| !shown.contains(&m.name.as_str()))
-                    .map(|m| format!("{} ({}x{} @ {},{})", m.name, m.width, m.height, m.x, m.y))
-                    .collect();
-                for s in &shots {
-                    let mon_desc = match &s.monitor {
-                        Some(name) => format!("monitör={name}"),
-                        None => "monitör=tüm_ekranlar".into(),
-                    };
-                    let max_x = s.origin.0 + (s.width as f64 * s.scale).round() as i32;
-                    let max_y = s.origin.1 + (s.height as f64 * s.scale).round() as i32;
-                    blocks.push(ContentBlock::text(format!(
+        Ok(
+            match self.run(move |b| b.screenshots(mon_arg.as_deref())).await {
+                Ok(shots) => {
+                    self.saw();
+                    let mut blocks = Vec::with_capacity(shots.len() * 2 + 1);
+                    let shown: Vec<&str> =
+                        shots.iter().filter_map(|s| s.monitor.as_deref()).collect();
+                    let others: Vec<String> = all_ms
+                        .iter()
+                        .filter(|m| !shown.contains(&m.name.as_str()))
+                        .map(|m| format!("{} ({}x{} @ {},{})", m.name, m.width, m.height, m.x, m.y))
+                        .collect();
+                    for s in &shots {
+                        let mon_desc = match &s.monitor {
+                            Some(name) => format!("monitör={name}"),
+                            None => "monitör=tüm_ekranlar".into(),
+                        };
+                        let max_x = s.origin.0 + (s.width as f64 * s.scale).round() as i32;
+                        let max_y = s.origin.1 + (s.height as f64 * s.scale).round() as i32;
+                        blocks.push(ContentBlock::text(format!(
                         "{mon_desc}; geçerli küresel aralık x={}..{}, y={}..{} (veya monitor=\"{}\" + rx/ry=0..1000; görüntü {}x{}, scale={:.4})",
                         s.origin.0,
                         max_x,
@@ -702,21 +774,22 @@ impl Vyra {
                         s.height,
                         s.scale
                     )));
-                    blocks.push(ContentBlock::image(
-                        base64::engine::general_purpose::STANDARD.encode(&s.jpeg),
-                        "image/jpeg",
-                    ));
+                        blocks.push(ContentBlock::image(
+                            base64::engine::general_purpose::STANDARD.encode(&s.jpeg),
+                            "image/jpeg",
+                        ));
+                    }
+                    if !restricted && !others.is_empty() {
+                        blocks.push(ContentBlock::text(format!(
+                            "diğer monitörler (yaklaşmak için monitor parametresi ver): {}",
+                            others.join(", ")
+                        )));
+                    }
+                    CallToolResult::success(blocks)
                 }
-                if !restricted && !others.is_empty() {
-                    blocks.push(ContentBlock::text(format!(
-                        "diğer monitörler (yaklaşmak için monitor parametresi ver): {}",
-                        others.join(", ")
-                    )));
-                }
-                CallToolResult::success(blocks)
-            }
-            Err(e) => fail(e),
-        })
+                Err(e) => fail(e),
+            },
+        )
     }
 
     #[tool(description = "List registered code project folders.")]
@@ -820,12 +893,16 @@ impl Vyra {
                         .collect::<Vec<_>>()
                         .join("\n");
                     #[cfg(target_os = "linux")]
-                    if let Some(q) = query_check.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    if let Some(q) = query_check
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
                         let qf = vyra_core::launch::fold(q);
                         let qtoks = vyra_body::a11y::query_tokens(q);
-                        let any_hit = nodes
-                            .iter()
-                            .any(|n| vyra_body::a11y::query_matches(&n.name, n.text.as_deref(), &qf, &qtoks));
+                        let any_hit = nodes.iter().any(|n| {
+                            vyra_body::a11y::query_matches(&n.name, n.text.as_deref(), &qf, &qtoks)
+                        });
                         if !any_hit {
                             return Ok(text(format!(
                                 "(doğrudan \"{q}\" eşleşmesi yok — bu penceredeki görünür kontroller; önce bunlarla gez):\n{body_txt}"
@@ -841,7 +918,9 @@ impl Vyra {
         )
     }
 
-    #[tool(description = "Click id, (monitor+rx/ry), or (x,y); pass app guard to prevent misclicks.")]
+    #[tool(
+        description = "Click id, (monitor+rx/ry), or (x,y); pass app guard to prevent misclicks."
+    )]
     async fn click(
         &self,
         Parameters(a): Parameters<ClickArgs>,
@@ -923,10 +1002,7 @@ impl Vyra {
     }
 
     #[tool(description = "Left-button drag between two global coordinates.")]
-    async fn drag(
-        &self,
-        Parameters(a): Parameters<DragArgs>,
-    ) -> Result<CallToolResult, McpError> {
+    async fn drag(&self, Parameters(a): Parameters<DragArgs>) -> Result<CallToolResult, McpError> {
         let _g = self.action_lock.lock().await;
         Ok(
             match self
@@ -996,7 +1072,13 @@ impl Vyra {
             }
         }
         let cur = vyra_core::focus::read()
-            .map(|f| format!(" (odak: {} \"{}\")", f.class, f.caption.chars().take(35).collect::<String>()))
+            .map(|f| {
+                format!(
+                    " (odak: {} \"{}\")",
+                    f.class,
+                    f.caption.chars().take(35).collect::<String>()
+                )
+            })
             .unwrap_or_default();
         Ok(text(format!("tamam{cur}")))
     }
@@ -1088,7 +1170,9 @@ impl Vyra {
         )
     }
 
-    #[tool(description = "Media & volume control (verifies MPRIS title; for focused web media tab use key('k')).")]
+    #[tool(
+        description = "Media & volume control (verifies MPRIS title; for focused web media tab use key('k'))."
+    )]
     async fn media(
         &self,
         Parameters(a): Parameters<MediaArgs>,
@@ -1127,7 +1211,9 @@ impl Vyra {
         Ok(text("tamam"))
     }
 
-    #[tool(description = "OS control: info, list_apps, find_file, kill_app, brightness, sleep, lock, shutdown/reboot (confirmed=true after user confirms).")]
+    #[tool(
+        description = "OS control: info, list_apps, find_file, kill_app, brightness, sleep, lock, shutdown/reboot (confirmed=true after user confirms)."
+    )]
     async fn system(
         &self,
         Parameters(a): Parameters<SystemArgs>,
@@ -1168,7 +1254,9 @@ impl Vyra {
         )
     }
 
-    #[tool(description = "Local persistent memory: list, remember, remember_procedure, add_vocab, forget (no secrets).")]
+    #[tool(
+        description = "Local persistent memory: list, remember, remember_procedure, add_vocab, forget (no secrets)."
+    )]
     async fn memory(
         &self,
         Parameters(a): Parameters<MemoryArgs>,
@@ -1285,16 +1373,60 @@ mod tests {
 
     fn monitors() -> Vec<Monitor> {
         vec![
-            Monitor { name: "DP-2".into(), x: 1080, y: 0, width: 1920, height: 1080, primary: true },
-            Monitor { name: "DP-1".into(), x: 0, y: 0, width: 1080, height: 1920, primary: false },
+            Monitor {
+                name: "DP-2".into(),
+                x: 1080,
+                y: 0,
+                width: 1920,
+                height: 1080,
+                primary: true,
+            },
+            Monitor {
+                name: "DP-1".into(),
+                x: 0,
+                y: 0,
+                width: 1080,
+                height: 1920,
+                primary: false,
+            },
         ]
     }
 
     fn windows() -> Vec<WindowInfo> {
         vec![
-            WindowInfo { id: "{1}".into(), class: "herdr-app".into(), caption: "Herdr".into(), output: "DP-1".into(), x: 0, y: 26, w: 1080, h: 1822, ..Default::default() },
-            WindowInfo { id: "{2}".into(), class: "com.ktechpit.whatsie".into(), caption: "WhatsApp — Whatsie".into(), output: "DP-2".into(), x: 1080, y: 26, w: 1920, h: 982, ..Default::default() },
-            WindowInfo { id: "{3}".into(), class: "vyra-app".into(), caption: "Vyra".into(), output: "DP-2".into(), x: 1810, y: 26, w: 460, h: 58, ..Default::default() },
+            WindowInfo {
+                id: "{1}".into(),
+                class: "herdr-app".into(),
+                caption: "Herdr".into(),
+                output: "DP-1".into(),
+                x: 0,
+                y: 26,
+                w: 1080,
+                h: 1822,
+                ..Default::default()
+            },
+            WindowInfo {
+                id: "{2}".into(),
+                class: "com.ktechpit.whatsie".into(),
+                caption: "WhatsApp — Whatsie".into(),
+                output: "DP-2".into(),
+                x: 1080,
+                y: 26,
+                w: 1920,
+                h: 982,
+                ..Default::default()
+            },
+            WindowInfo {
+                id: "{3}".into(),
+                class: "vyra-app".into(),
+                caption: "Vyra".into(),
+                output: "DP-2".into(),
+                x: 1810,
+                y: 26,
+                w: 460,
+                h: 58,
+                ..Default::default()
+            },
         ]
     }
 
@@ -1302,10 +1434,19 @@ mod tests {
     fn normalize_ve_olu_bolge_cozumu() {
         let ms = monitors();
         let (x, y) = resolve_xy(&ms, Some("DP-2"), Some(500), Some(500), None, None).unwrap();
-        assert!((2035..=2045).contains(&x) && (535..=545).contains(&y), "({x},{y})");
-        assert_eq!(resolve_xy(&ms, Some("DP-1"), Some(0), Some(0), None, None).unwrap(), (0, 0));
+        assert!(
+            (2035..=2045).contains(&x) && (535..=545).contains(&y),
+            "({x},{y})"
+        );
+        assert_eq!(
+            resolve_xy(&ms, Some("DP-1"), Some(0), Some(0), None, None).unwrap(),
+            (0, 0)
+        );
         assert!(resolve_xy(&ms, None, None, None, Some(2000), Some(1500)).is_err());
-        assert_eq!(resolve_xy(&ms, None, None, None, Some(1500), Some(500)).unwrap(), (1500, 500));
+        assert_eq!(
+            resolve_xy(&ms, None, None, None, Some(1500), Some(500)).unwrap(),
+            (1500, 500)
+        );
     }
 
     #[test]

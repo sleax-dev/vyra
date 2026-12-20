@@ -68,8 +68,8 @@ impl Bridge {
         let (prog, args) = agent_cmd
             .split_first()
             .ok_or_else(|| anyhow!("boş komut"))?;
-        let resolved = vyra_core::clients::which(prog)
-            .unwrap_or_else(|| std::path::PathBuf::from(prog));
+        let resolved =
+            vyra_core::clients::which(prog).unwrap_or_else(|| std::path::PathBuf::from(prog));
         let mut child = Command::new(resolved)
             .args(args)
             .stdin(Stdio::piped())

@@ -9,8 +9,18 @@ pub struct Lang {
     pub script: &'static str,
 }
 
-const fn l(code: &'static str, native: &'static str, english: &'static str, script: &'static str) -> Lang {
-    Lang { code, native, english, script }
+const fn l(
+    code: &'static str,
+    native: &'static str,
+    english: &'static str,
+    script: &'static str,
+) -> Lang {
+    Lang {
+        code,
+        native,
+        english,
+        script,
+    }
 }
 
 pub const ALL: &[Lang] = &[
@@ -128,7 +138,9 @@ fn script_of(c: char) -> Option<&'static str> {
         0x400..=0x52F | 0x1C80..=0x1C8F => "cyrillic",
         0x530..=0x58F => "armenian",
         0x590..=0x5FF | 0xFB1D..=0xFB4F => "hebrew",
-        0x600..=0x6FF | 0x750..=0x77F | 0x8A0..=0x8FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => "arabic",
+        0x600..=0x6FF | 0x750..=0x77F | 0x8A0..=0x8FF | 0xFB50..=0xFDFF | 0xFE70..=0xFEFF => {
+            "arabic"
+        }
         0x900..=0x97F => "devanagari",
         0x980..=0x9FF => "bengali",
         0xA00..=0xA7F => "gurmukhi",
@@ -190,7 +202,10 @@ mod tests {
     #[test]
     fn yazi_sistemi_denetimi() {
         assert!(script_ok("Google'ı aç", "tr"));
-        assert!(!script_ok("谢谢大家观看", "tr"), "Türkçe seçiliyken Çince uydurma");
+        assert!(
+            !script_ok("谢谢大家观看", "tr"),
+            "Türkçe seçiliyken Çince uydurma"
+        );
         assert!(script_ok("Открой YouTube", "ru"));
         assert!(!script_ok("ご視聴ありがとうございました", "ru"));
         assert!(script_ok("YouTubeを開いて", "ja"));

@@ -181,7 +181,8 @@ mod tests {
     #[test]
     fn udp_alici_ve_verici_iletisir() {
         let sock = UdpSocket::bind("127.0.0.1:0").unwrap();
-        sock.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        sock.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
         let port = sock.local_addr().unwrap().port();
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
         let bytes = serde_json::to_vec(&FxEvent::Move { x: 100, y: 200 }).unwrap();

@@ -21,7 +21,8 @@ pub fn is_enabled() -> bool {
     {
         if let Some(h) = std::env::var_os("HOME") {
             let home = PathBuf::from(h);
-            let want_link = home.join(".config/systemd/user/graphical-session.target.wants/vyra.service");
+            let want_link =
+                home.join(".config/systemd/user/graphical-session.target.wants/vyra.service");
             let xdg = home.join(".config/autostart/vyra.desktop");
             if want_link.exists() || xdg.exists() {
                 return true;
@@ -35,13 +36,22 @@ pub fn is_enabled() -> bool {
     #[cfg(target_os = "macos")]
     {
         std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join("Library/LaunchAgents/app.vyra.desktop.plist").exists())
+            .map(|h| {
+                PathBuf::from(h)
+                    .join("Library/LaunchAgents/app.vyra.desktop.plist")
+                    .exists()
+            })
             .unwrap_or(false)
     }
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("reg")
-            .args(["query", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "Vyra"])
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "Vyra",
+            ])
             .output()
             .is_ok_and(|o| o.status.success())
     }

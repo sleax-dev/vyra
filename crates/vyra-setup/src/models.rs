@@ -53,7 +53,10 @@ pub const VAD: Model = Model {
 impl Model {
     pub fn url(&self) -> String {
         if self.id == VAD.id {
-            return format!("https://huggingface.co/ggml-org/whisper-vad/resolve/main/{}", self.file);
+            return format!(
+                "https://huggingface.co/ggml-org/whisper-vad/resolve/main/{}",
+                self.file
+            );
         }
         format!("{BASE}{}", self.file)
     }
@@ -67,7 +70,10 @@ impl Model {
 }
 
 pub fn find(id: &str) -> Option<&'static Model> {
-    WHISPER.iter().find(|m| m.id == id).or((id == VAD.id).then_some(&VAD))
+    WHISPER
+        .iter()
+        .find(|m| m.id == id)
+        .or((id == VAD.id).then_some(&VAD))
 }
 
 #[cfg(test)]
@@ -89,6 +95,10 @@ mod tests {
             assert!(m.size > 1_000_000);
         }
         assert_eq!(VAD.sha256.len(), 64);
-        assert!(VAD.url().contains("whisper-vad") && find("small-q5_1").is_some() && find("yok").is_none());
+        assert!(
+            VAD.url().contains("whisper-vad")
+                && find("small-q5_1").is_some()
+                && find("yok").is_none()
+        );
     }
 }

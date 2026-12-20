@@ -192,7 +192,12 @@ impl Settings {
     /// Üst panel ekranı kipi: `"auto"`, `"primary"` veya monitör adı (`"DP-2"`...).
     /// Eski `"all"` değeri panel için `"auto"` sayılır.
     pub fn monitor_mode(&self) -> &str {
-        match self.monitor.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        match self
+            .monitor
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
             Some("all") | None => "auto",
             Some(m) => m,
         }
@@ -284,9 +289,15 @@ mod tests {
         assert_eq!(s.wake_word(), "Hey Vyra");
         assert!(s.cursor_fx, "canlı imleç efekti varsayılan açık olmalı");
         assert!(s.projects.is_empty() && !s.allow_commands);
-        let custom = Settings { wake_phrase: "  Cano  ".into(), ..Default::default() };
+        let custom = Settings {
+            wake_phrase: "  Cano  ".into(),
+            ..Default::default()
+        };
         assert_eq!(custom.wake_word(), "Cano");
-        let tiny = Settings { wake_phrase: "a".into(), ..Default::default() };
+        let tiny = Settings {
+            wake_phrase: "a".into(),
+            ..Default::default()
+        };
         assert_eq!(tiny.wake_word(), "Hey Vyra");
     }
 

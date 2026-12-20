@@ -63,7 +63,8 @@ pub fn profile() -> MachineProfile {
 
 fn discover() -> MachineProfile {
     let os = detect_os();
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| std::env::consts::OS.into());
+    let desktop =
+        std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| std::env::consts::OS.into());
     let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
     let user = std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
@@ -114,7 +115,11 @@ fn detect_os() -> String {
             .filter(|o| o.status.success())
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
             .unwrap_or_default();
-        if ver.is_empty() { "macOS".into() } else { format!("macOS {ver}") }
+        if ver.is_empty() {
+            "macOS".into()
+        } else {
+            format!("macOS {ver}")
+        }
     }
     #[cfg(target_os = "windows")]
     {
@@ -280,20 +285,30 @@ fn parse_plasma_launchers(text: &str, apps: &[DesktopApp]) -> Vec<DockItem> {
 
 #[cfg(target_os = "macos")]
 fn discover_macos_apps() -> Vec<DesktopApp> {
-    let mut dirs = vec![PathBuf::from("/Applications"), PathBuf::from("/System/Applications")];
+    let mut dirs = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/System/Applications"),
+    ];
     if let Some(h) = std::env::var_os("HOME").map(PathBuf::from) {
         dirs.push(h.join("Applications"));
     }
     let mut out = Vec::new();
     for dir in dirs {
-        let user_local = dir.to_string_lossy().contains("/Users/") || dir == Path::new("/Applications");
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let user_local =
+            dir.to_string_lossy().contains("/Users/") || dir == Path::new("/Applications");
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().is_none_or(|x| x != "app") {
                 continue;
             }
-            let name = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+            let name = p
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             if name.is_empty() {
                 continue;
             }
@@ -317,7 +332,11 @@ fn discover_macos_apps() -> Vec<DesktopApp> {
 #[cfg(windows)]
 fn discover_windows_apps() -> Vec<DesktopApp> {
     let Ok(o) = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-Command", "Get-StartApps | Select-Object -First 80 Name,AppID | ConvertTo-Json -Compress"])
+        .args([
+            "-NoProfile",
+            "-Command",
+            "Get-StartApps | Select-Object -First 80 Name,AppID | ConvertTo-Json -Compress",
+        ])
         .output()
     else {
         return Vec::new();
@@ -359,7 +378,11 @@ fn discover_dock(apps: &[DesktopApp]) -> Vec<DockItem> {
         let mut items = Vec::new();
         for line in String::from_utf8_lossy(&o.stdout).lines() {
             if let Some((_, rest)) = line.split_once("\"file-label\" = ") {
-                let name = rest.trim().trim_end_matches(';').trim_matches('"').to_string();
+                let name = rest
+                    .trim()
+                    .trim_end_matches(';')
+                    .trim_matches('"')
+                    .to_string();
                 if !name.is_empty() {
                     items.push(DockItem {
                         index: items.len() + 1,
@@ -380,12 +403,18 @@ fn discover_dock(apps: &[DesktopApp]) -> Vec<DockItem> {
             return Vec::new();
         };
         let tb = appdata.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar");
-        let Ok(rd) = std::fs::read_dir(tb) else { return Vec::new() };
+        let Ok(rd) = std::fs::read_dir(tb) else {
+            return Vec::new();
+        };
         let mut items = Vec::new();
         for e in rd.flatten() {
             let p = e.path();
             if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")) {
-                let name = p.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                let name = p
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
                 if !name.is_empty() {
                     items.push(DockItem {
                         index: items.len() + 1,
@@ -414,7 +443,9 @@ fn discover_dock(apps: &[DesktopApp]) -> Vec<DockItem> {
                 return items;
             }
         }
-        if let Ok(text) = std::fs::read_to_string(cfg.join("plasma-org.kde.plasma.desktop-appletsrc")) {
+        if let Ok(text) =
+            std::fs::read_to_string(cfg.join("plasma-org.kde.plasma.desktop-appletsrc"))
+        {
             let items = parse_plasma_launchers(&text, apps);
             if !items.is_empty() {
                 return items;
@@ -464,7 +495,9 @@ fn discover_project_dirs() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for sub in ["project", "projects", "Projects", "dev", "Code"] {
         let dir = home.join(sub);
-        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
         let mut names: Vec<String> = rd
             .flatten()
             .filter(|e| e.path().is_dir())
@@ -546,10 +579,21 @@ pub fn stt_vocab() -> Vec<String> {
 
 fn build_stt_vocab() -> Vec<String> {
     const BASE_ALREADY_IN_PROMPT: &[&str] = &[
-        "spotify", "discord", "youtube", "zenbrowser", "zen", "whatsapp", "steam", "google", "chrome",
+        "spotify",
+        "discord",
+        "youtube",
+        "zenbrowser",
+        "zen",
+        "whatsapp",
+        "steam",
+        "google",
+        "chrome",
     ];
     let mut out = Vec::new();
-    let mut seen: HashSet<String> = BASE_ALREADY_IN_PROMPT.iter().map(|s| s.to_string()).collect();
+    let mut seen: HashSet<String> = BASE_ALREADY_IN_PROMPT
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
 
     let mut push = |raw: &str| {
         if out.len() >= 28 {
@@ -641,7 +685,10 @@ mod tests {
 
     #[test]
     fn percent_decode_turkce_ve_kdockwrc_ayristirma() {
-        assert_eq!(percent_decode("/home/u/%C4%B0ndirilenler"), "/home/u/İndirilenler");
+        assert_eq!(
+            percent_decode("/home/u/%C4%B0ndirilenler"),
+            "/home/u/İndirilenler"
+        );
         let apps = vec![DesktopApp {
             id: "herdr-app".into(),
             path: PathBuf::from("/tmp/herdr-app.desktop"),

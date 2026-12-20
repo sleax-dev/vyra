@@ -71,7 +71,9 @@ impl App {
 
 /// Şu anki durdurma kuşağı.
 pub fn epoch(app: &tauri::AppHandle) -> u64 {
-    app.state::<App>().epoch.load(std::sync::atomic::Ordering::SeqCst)
+    app.state::<App>()
+        .epoch
+        .load(std::sync::atomic::Ordering::SeqCst)
 }
 
 /// Modele gitmeden yapılabilen istekler (medya, ses, uygulama/site/klasör açma). Yapıldıysa kısa yanıt döner.
@@ -116,23 +118,91 @@ static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 /// "Dur", "hayır", "vazgeç"... ile başlayan söz çalışan işi keser; kalan kısmı (varsa) yeni istektir.
 fn interrupt(text: &str) -> Option<String> {
     const STOPS: &[&str] = &[
-        "dur", "durdur", "bekle", "hayır", "yok", "vazgeç", "iptal", "yanlış", "stop", "wait", "no", "cancel",
+        "dur",
+        "durdur",
+        "bekle",
+        "hayır",
+        "yok",
+        "vazgeç",
+        "iptal",
+        "yanlış",
+        "stop",
+        "wait",
+        "no",
+        "cancel",
         // de, es, fr, it, pt, nl, pl, ru, uk, ar (belirsiz olanlar yok: "para" İspanyolcada "için" de demek)
-        "stopp", "halt", "nein", "warte", "abbrechen", "alto", "detente", "espera", "cancela", "basta", "arrête",
-        "arrete", "non", "attends", "annule", "ferma", "aspetta", "annulla", "pare", "chega", "nee", "wacht",
-        "nie", "czekaj", "anuluj", "стоп", "стой", "нет", "подожди", "отмена", "хватит", "стій", "ні", "зачекай",
-        "توقف", "انتظر", "إلغاء", "الغاء", "كفى",
+        "stopp",
+        "halt",
+        "nein",
+        "warte",
+        "abbrechen",
+        "alto",
+        "detente",
+        "espera",
+        "cancela",
+        "basta",
+        "arrête",
+        "arrete",
+        "non",
+        "attends",
+        "annule",
+        "ferma",
+        "aspetta",
+        "annulla",
+        "pare",
+        "chega",
+        "nee",
+        "wacht",
+        "nie",
+        "czekaj",
+        "anuluj",
+        "стоп",
+        "стой",
+        "нет",
+        "подожди",
+        "отмена",
+        "хватит",
+        "стій",
+        "ні",
+        "зачекай",
+        "توقف",
+        "انتظر",
+        "إلغاء",
+        "الغاء",
+        "كفى",
     ];
     // Boşluksuz yazılan dillerde önek: "停止", "ストップ", "止めて"...
-    const CJK: &[&str] = &["停止", "停下", "等一下", "取消", "ストップ", "止めて", "やめて", "待って", "キャンセル", "멈춰", "그만", "취소", "잠깐"];
+    const CJK: &[&str] = &[
+        "停止",
+        "停下",
+        "等一下",
+        "取消",
+        "ストップ",
+        "止めて",
+        "やめて",
+        "待って",
+        "キャンセル",
+        "멈춰",
+        "그만",
+        "취소",
+        "잠깐",
+    ];
     let t = text.trim();
     if let Some(p) = CJK.iter().find(|p| t.starts_with(**p)) {
-        return Some(t[p.len()..].trim_start_matches(|c: char| !c.is_alphanumeric()).to_string());
+        return Some(
+            t[p.len()..]
+                .trim_start_matches(|c: char| !c.is_alphanumeric())
+                .to_string(),
+        );
     }
     let end = t.find(|c: char| !c.is_alphabetic()).unwrap_or(t.len());
     STOPS
         .contains(&t[..end].to_lowercase().replace('\u{307}', "").as_str())
-        .then(|| t[end..].trim_start_matches(|c: char| !c.is_alphanumeric()).to_string())
+        .then(|| {
+            t[end..]
+                .trim_start_matches(|c: char| !c.is_alphanumeric())
+                .to_string()
+        })
 }
 
 /// Sihirbaz 1. adım: bilinen istemciler ve bulunanlar.
@@ -231,9 +301,13 @@ async fn install_client(client_id: String, app: tauri::AppHandle) -> Result<Stri
     res?;
 
     if clients::which(bin).is_some() {
-        Ok(format!("{name} kuruldu! Şimdi \"Hesap bağla\" ile tarayıcıdan giriş yapabilirsin."))
+        Ok(format!(
+            "{name} kuruldu! Şimdi \"Hesap bağla\" ile tarayıcıdan giriş yapabilirsin."
+        ))
     } else {
-        Ok(format!("{name} yüklendi. Algılanmazsa \"Yeniden tara\" düğmesine bas."))
+        Ok(format!(
+            "{name} yüklendi. Algılanmazsa \"Yeniden tara\" düğmesine bas."
+        ))
     }
 }
 
@@ -241,8 +315,12 @@ async fn install_client(client_id: String, app: tauri::AppHandle) -> Result<Stri
 #[tauri::command]
 fn login_client(client_id: String) -> Result<String, String> {
     let c = clients::by_id(&client_id).ok_or("bilinmeyen istemci")?;
-    let bin_path = clients::which(c.bin)
-        .ok_or_else(|| format!("{} henüz kurulu değil; önce \"Tek tıkla kur\" ile yükle.", c.name))?;
+    let bin_path = clients::which(c.bin).ok_or_else(|| {
+        format!(
+            "{} henüz kurulu değil; önce \"Tek tıkla kur\" ile yükle.",
+            c.name
+        )
+    })?;
     let bin_str = bin_path.display().to_string();
 
     #[cfg(target_os = "linux")]
@@ -269,18 +347,25 @@ fn login_client(client_id: String) -> Result<String, String> {
                 }
             }
         }
-        Err(format!("Terminal açılamadı; terminalde `{}` yazıp giriş yapabilirsin.", c.bin))
+        Err(format!(
+            "Terminal açılamadı; terminalde `{}` yazıp giriş yapabilirsin.",
+            c.bin
+        ))
     }
 
     #[cfg(target_os = "macos")]
     {
         let esc = bin_str.replace('\\', "\\\\").replace('"', "\\\"");
-        let script = format!("tell application \"Terminal\"\nactivate\ndo script \"{esc}\"\nend tell");
+        let script =
+            format!("tell application \"Terminal\"\nactivate\ndo script \"{esc}\"\nend tell");
         std::process::Command::new("osascript")
             .args(["-e", &script])
             .spawn()
             .map_err(|e| format!("Terminal açılamadı: {e}"))?;
-        Ok(format!("{} giriş penceresi açıldı. Hesabını onaylayıp Vyra'ya dönebilirsin.", c.name))
+        Ok(format!(
+            "{} giriş penceresi açıldı. Hesabını onaylayıp Vyra'ya dönebilirsin.",
+            c.name
+        ))
     }
 
     #[cfg(target_os = "windows")]
@@ -290,14 +375,28 @@ fn login_client(client_id: String) -> Result<String, String> {
             .spawn()
             .or_else(|_| {
                 std::process::Command::new("cmd")
-                    .args(["/C", "start", "", "powershell", "-NoExit", "-Command", &format!("& '{bin_str}'")])
+                    .args([
+                        "/C",
+                        "start",
+                        "",
+                        "powershell",
+                        "-NoExit",
+                        "-Command",
+                        &format!("& '{bin_str}'"),
+                    ])
                     .spawn()
             })
             .is_ok();
         if ok {
-            return Ok(format!("{} giriş penceresi açıldı. Tarayıcıda giriş yaptıktan sonra Vyra'ya dönebilirsin.", c.name));
+            return Ok(format!(
+                "{} giriş penceresi açıldı. Tarayıcıda giriş yaptıktan sonra Vyra'ya dönebilirsin.",
+                c.name
+            ));
         }
-        Err(format!("Terminal açılamadı; PowerShell'de `{}` yazıp giriş yapabilirsin.", c.bin))
+        Err(format!(
+            "Terminal açılamadı; PowerShell'de `{}` yazıp giriş yapabilirsin.",
+            c.bin
+        ))
     }
 }
 
@@ -321,11 +420,20 @@ fn open_url(url: String) -> Result<(), String> {
         return Err("yalnız resmî rehber bağlantıları açılabilir".into());
     }
     #[cfg(target_os = "linux")]
-    std::process::Command::new("xdg-open").arg(u).spawn().map_err(|e| e.to_string())?;
+    std::process::Command::new("xdg-open")
+        .arg(u)
+        .spawn()
+        .map_err(|e| e.to_string())?;
     #[cfg(target_os = "macos")]
-    std::process::Command::new("open").arg(u).spawn().map_err(|e| e.to_string())?;
+    std::process::Command::new("open")
+        .arg(u)
+        .spawn()
+        .map_err(|e| e.to_string())?;
     #[cfg(target_os = "windows")]
-    std::process::Command::new("cmd").args(["/C", "start", "", u]).spawn().map_err(|e| e.to_string())?;
+    std::process::Command::new("cmd")
+        .args(["/C", "start", "", u])
+        .spawn()
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -409,8 +517,12 @@ fn list_monitors(app: tauri::AppHandle) -> Vec<vyra_core::body::Monitor> {
         .into_iter()
         .enumerate()
         .map(|(i, m)| {
-            let name = m.name().cloned().unwrap_or_else(|| format!("Ekran {}", i + 1));
-            let is_primary = primary.as_deref() == Some(name.as_str()) || (primary.is_none() && i == 0);
+            let name = m
+                .name()
+                .cloned()
+                .unwrap_or_else(|| format!("Ekran {}", i + 1));
+            let is_primary =
+                primary.as_deref() == Some(name.as_str()) || (primary.is_none() && i == 0);
             vyra_core::body::Monitor {
                 name,
                 x: m.position().x,
@@ -479,9 +591,10 @@ fn place_pill(app: &tauri::AppHandle) {
         primary_name
             .as_deref()
             .and_then(|pname| {
-                app.available_monitors()
-                    .ok()
-                    .and_then(|ms| ms.into_iter().find(|m| m.name().is_some_and(|n| n.eq_ignore_ascii_case(pname))))
+                app.available_monitors().ok().and_then(|ms| {
+                    ms.into_iter()
+                        .find(|m| m.name().is_some_and(|n| n.eq_ignore_ascii_case(pname)))
+                })
             })
             .or_else(|| app.primary_monitor().ok().flatten())
             .or_else(|| w.current_monitor().ok().flatten())
@@ -505,7 +618,7 @@ fn place_pill(app: &tauri::AppHandle) {
     }
     let _ = w.show();
     let _ = w.set_always_on_top(true); // başka uygulama öne gelince arkada kalmasın
-    // Gösterilince GTK yüzeyi yeniden yaratılır: cam bulanıklığı her seferinde yeniden bağlanır.
+                                       // Gösterilince GTK yüzeyi yeniden yaratılır: cam bulanıklığı her seferinde yeniden bağlanır.
     #[cfg(target_os = "linux")]
     {
         let a = app.clone();
@@ -536,7 +649,14 @@ fn pill_shape(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64, r: f64) {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(win) = a.get_webview_window("pill") {
-                blur::shape(&win, x.round() as i32, y.round() as i32, w.round() as i32, h.round() as i32, r.round() as i32);
+                blur::shape(
+                    &win,
+                    x.round() as i32,
+                    y.round() as i32,
+                    w.round() as i32,
+                    h.round() as i32,
+                    r.round() as i32,
+                );
             }
         });
     }
@@ -570,7 +690,9 @@ fn context_header() -> String {
         })
         .unwrap_or_else(|| "bilinmiyor".into());
     // Her monitörde açık pencereleri tek satırda özetle; vision_scope kısıtlıysa yalnız izinli ekranı göster.
-    let active_out = vyra_core::focus::read().map(|f| f.output).unwrap_or_default();
+    let active_out = vyra_core::focus::read()
+        .map(|f| f.output)
+        .unwrap_or_default();
     let allowed_mon: Option<String> = match vision {
         "active" => (!active_out.is_empty()).then_some(active_out),
         "pill" => {
@@ -760,9 +882,11 @@ async fn connect(
         (Agent::Acp(b), rx)
     };
     *st.agent.lock().unwrap() = Some(Arc::new(agent));
-    st.session_turns.store(0, std::sync::atomic::Ordering::Relaxed);
+    st.session_turns
+        .store(0, std::sync::atomic::Ordering::Relaxed);
     *st.last_turn.lock().unwrap() = None;
-    st.elevated_model.store(false, std::sync::atomic::Ordering::Relaxed);
+    st.elevated_model
+        .store(false, std::sync::atomic::Ordering::Relaxed);
     let a = app.clone();
     // ACP metni parça parça (delta) gelir, Claude'da her blok tamdır. Araç çağrısı yeni bir yanıt başlatır.
     let chunks = c.delivery != Delivery::Stream;
@@ -835,13 +959,61 @@ pub fn is_uncertain_noise(text: &str) -> bool {
     let joined = words.join(" ");
     // Çok dilli eylemsiz yorum/tepki/sohbet dolguları (komut değil):
     const CHATTER: &[&str] = &[
-        "guzel olmus", "araya guzel olmus", "araya guzel olmus ama", "guzel olmus ama",
-        "iyi olmus", "harika", "super", "mukemmel", "eyvallah", "tesekkurler", "tesekkur ederim",
-        "sag ol", "sagol", "vay be", "oha", "aynen", "bos ver", "bosver", "neyse", "tamam neyse",
-        "pardon", "hadi bakalim", "tamamdir", "hmm tamamdir", "hm tamamdir", "him tamamdir", "hmm tamam", "hm tamam", "anladim", "oldu", "yapti", "him yapti lan",
-        "nice", "cool", "awesome", "great", "thanks", "thank you", "never mind", "nevermind",
-        "got it", "all good", "wow", "lol", "haha", "danke", "gut gemacht", "merci", "gracias",
-        "спасибо", "ладно", "понятно", "ありがとう", "谢谢", "고마워",
+        "guzel olmus",
+        "araya guzel olmus",
+        "araya guzel olmus ama",
+        "guzel olmus ama",
+        "iyi olmus",
+        "harika",
+        "super",
+        "mukemmel",
+        "eyvallah",
+        "tesekkurler",
+        "tesekkur ederim",
+        "sag ol",
+        "sagol",
+        "vay be",
+        "oha",
+        "aynen",
+        "bos ver",
+        "bosver",
+        "neyse",
+        "tamam neyse",
+        "pardon",
+        "hadi bakalim",
+        "tamamdir",
+        "hmm tamamdir",
+        "hm tamamdir",
+        "him tamamdir",
+        "hmm tamam",
+        "hm tamam",
+        "anladim",
+        "oldu",
+        "yapti",
+        "him yapti lan",
+        "nice",
+        "cool",
+        "awesome",
+        "great",
+        "thanks",
+        "thank you",
+        "never mind",
+        "nevermind",
+        "got it",
+        "all good",
+        "wow",
+        "lol",
+        "haha",
+        "danke",
+        "gut gemacht",
+        "merci",
+        "gracias",
+        "спасибо",
+        "ладно",
+        "понятно",
+        "ありがとう",
+        "谢谢",
+        "고마워",
     ];
     if CHATTER.contains(&joined.as_str()) {
         return true;
@@ -849,9 +1021,9 @@ pub fn is_uncertain_noise(text: &str) -> bool {
     // Tek kelimelik çok kısa (≤4 harf) ve açık komut/onay olmayan bozuk hece:
     if words.len() == 1 && words[0].chars().count() <= 4 && words[0].is_ascii() {
         const ALLOW_SHORT: &[&str] = &[
-            "evet", "hayi", "yok", "olur", "yaz", "ac", "gec", "geci", "dur", "kis", "sil",
-            "bak", "bul", "atla", "don", "gel", "yes", "no", "ok", "okay", "send", "skip",
-            "stop", "next", "play", "open", "back", "mute", "ja", "nein", "oui", "non", "si",
+            "evet", "hayi", "yok", "olur", "yaz", "ac", "gec", "geci", "dur", "kis", "sil", "bak",
+            "bul", "atla", "don", "gel", "yes", "no", "ok", "okay", "send", "skip", "stop", "next",
+            "play", "open", "back", "mute", "ja", "nein", "oui", "non", "si",
         ];
         if !ALLOW_SHORT.contains(&words[0].as_str()) {
             return true;
@@ -865,21 +1037,60 @@ fn is_correction_signal(text: &str) -> bool {
     let f = vyra_core::launch::fold(text);
     const CUES: &[&str] = &[
         // TR
-        "yanlis", "demedim", "baslatmadin", "acmiyorsun", "yapmadin", "durdurmadin",
-        "kapatma", "gerekyokmuydu", "sacma", "aptal", "oncekivideoyu", "halasuan",
+        "yanlis",
+        "demedim",
+        "baslatmadin",
+        "acmiyorsun",
+        "yapmadin",
+        "durdurmadin",
+        "kapatma",
+        "gerekyokmuydu",
+        "sacma",
+        "aptal",
+        "oncekivideoyu",
+        "halasuan",
         // EN
-        "wrong", "didntask", "didnotask", "notthat", "stillnot", "dontclose", "whydidyou", "youdidnt",
+        "wrong",
+        "didntask",
+        "didnotask",
+        "notthat",
+        "stillnot",
+        "dontclose",
+        "whydidyou",
+        "youdidnt",
         // DE / FR / ES / IT / PT
-        "falsch", "nichtgesagt", "nichtschliessen", "immernochnicht",
-        "pasdemande", "nefermepas", "toujourspas",
-        "nodije", "nocierres", "todaviano", "equivocado",
-        "sbagliato", "nonhodetto", "nonchiudere",
-        "errado", "naopedi", "naofeche",
+        "falsch",
+        "nichtgesagt",
+        "nichtschliessen",
+        "immernochnicht",
+        "pasdemande",
+        "nefermepas",
+        "toujourspas",
+        "nodije",
+        "nocierres",
+        "todaviano",
+        "equivocado",
+        "sbagliato",
+        "nonhodetto",
+        "nonchiudere",
+        "errado",
+        "naopedi",
+        "naofeche",
         // RU / JA / ZH / KO / AR
-        "неправильно", "непросил", "незакрывай", "нето",
-        "違う", "閉めない", "頼んでない",
-        "错了", "没让你", "别关",
-        "틀렸", "닫지", "خطا", "لاتغلق",
+        "неправильно",
+        "непросил",
+        "незакрывай",
+        "нето",
+        "違う",
+        "閉めない",
+        "頼んでない",
+        "错了",
+        "没让你",
+        "别关",
+        "틀렸",
+        "닫지",
+        "خطا",
+        "لاتغلق",
     ];
     CUES.iter().any(|c| f.contains(c))
 }
@@ -898,8 +1109,20 @@ fn is_complex_task(text: &str) -> bool {
     // Virgül veya sıra bağlacıyla 2+ adıma bölünmüş çok adımlı komutlar ("Profili kapat, yayıncı modunu devre dışı bırak, sonra...").
     let has_seq_sep = text.contains(',')
         || [
-            "sonra", "ondan sonra", "ardindan", "bir de", "tekrardan", "and then", "after that",
-            "then", "dann", "ensuite", "luego", "потом", "然后", "それから",
+            "sonra",
+            "ondan sonra",
+            "ardindan",
+            "bir de",
+            "tekrardan",
+            "and then",
+            "after that",
+            "then",
+            "dann",
+            "ensuite",
+            "luego",
+            "потом",
+            "然后",
+            "それから",
         ]
         .iter()
         .any(|s| f.contains(s));
@@ -908,8 +1131,22 @@ fn is_complex_task(text: &str) -> bool {
     }
     // Uygulama içi çok adımlı gezinme/inceleme eylemleri (örn. "profiline girip sitesine bak").
     let chain_hits = [
-        "girip", "acip", "kapatip", "bulup", "secip", "tiklayip", "profil", "profile",
-        "devre disi", "disable", "website", "site", "link", "inspect", "settings", "ayar",
+        "girip",
+        "acip",
+        "kapatip",
+        "bulup",
+        "secip",
+        "tiklayip",
+        "profil",
+        "profile",
+        "devre disi",
+        "disable",
+        "website",
+        "site",
+        "link",
+        "inspect",
+        "settings",
+        "ayar",
     ]
     .iter()
     .filter(|c| f.contains(**c))
@@ -923,9 +1160,20 @@ fn is_uncertain_confusion(reply: &str) -> bool {
     let low = reply.to_lowercase();
     matches!(
         f.as_str(),
-        "tesekkurler" | "ricaederim" | "tamambekliyorum" | "anladim"
-            | "thanks" | "thankyou" | "yourewelcome" | "gotit" | "understood"
-            | "danke" | "bitte" | "merci" | "gracias" | "спасибо"
+        "tesekkurler"
+            | "ricaederim"
+            | "tamambekliyorum"
+            | "anladim"
+            | "thanks"
+            | "thankyou"
+            | "yourewelcome"
+            | "gotit"
+            | "understood"
+            | "danke"
+            | "bitte"
+            | "merci"
+            | "gracias"
+            | "спасибо"
     ) || low.contains("tam anlayamadım")
         || low.contains("ne demek istediğini")
         || low.contains("ne yapmamı istediğini")
@@ -975,7 +1223,10 @@ pub async fn dispatch_voice(
         {
             vyra_core::history::add(&text, &reply, "local");
             let _ = app.emit("history-changed", ());
-            st.notes.lock().unwrap().push(format!("\"{text}\" → {reply}"));
+            st.notes
+                .lock()
+                .unwrap()
+                .push(format!("\"{text}\" → {reply}"));
             voice::engage_notify(&app, followup_duration());
             let state = if busy { "working" } else { "idle" };
             let _ = app.emit("pill-state", json!({"state": state, "label": reply}));
@@ -990,17 +1241,17 @@ pub async fn dispatch_voice(
         .lock()
         .unwrap()
         .is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(15 * 60));
-    let should_rotate = !busy && !uncertain && !voice::is_engaged() && (cur_turns >= 14 || stale_idle);
-    let need_reconnect = should_rotate
-        || st
-            .agent
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_none_or(|a| !a.alive());
+    let should_rotate =
+        !busy && !uncertain && !voice::is_engaged() && (cur_turns >= 14 || stale_idle);
+    let need_reconnect =
+        should_rotate || st.agent.lock().unwrap().as_ref().is_none_or(|a| !a.alive());
     if need_reconnect {
         if let Some(cid) = Settings::load().client {
-            let lbl = if should_rotate { "Taze oturum açılıyor" } else { "Yeniden bağlanıyor" };
+            let lbl = if should_rotate {
+                "Taze oturum açılıyor"
+            } else {
+                "Yeniden bağlanıyor"
+            };
             let _ = app.emit("pill-state", json!({"state": "working", "label": lbl}));
             connect(cid, app.clone(), app.state::<App>()).await?;
         }
@@ -1012,21 +1263,25 @@ pub async fn dispatch_voice(
         let s = Settings::load();
         if s.routing != "manual" {
             let light = s.active_control_model();
-            let medium = s
-                .tiers
-                .medium
-                .clone()
-                .or_else(|| (s.client.as_deref() == Some("claude")).then(|| "sonnet".to_string()));
+            let medium =
+                s.tiers.medium.clone().or_else(|| {
+                    (s.client.as_deref() == Some("claude")).then(|| "sonnet".to_string())
+                });
             let turns_now = st.session_turns.load(std::sync::atomic::Ordering::Relaxed);
-            let want_medium = (turns_now > 0 && is_correction_signal(&text)) || is_complex_task(&text);
+            let want_medium =
+                (turns_now > 0 && is_correction_signal(&text)) || is_complex_task(&text);
             if want_medium {
                 if let Some(ref m) = medium {
                     if light.as_deref() != Some(m.as_str()) {
                         let _ = agent.set_model(m).await;
-                        st.elevated_model.store(true, std::sync::atomic::Ordering::Relaxed);
+                        st.elevated_model
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
-            } else if st.elevated_model.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            } else if st
+                .elevated_model
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
                 if let Some(ref l) = light {
                     let _ = agent.set_model(l).await;
                 }
@@ -1109,11 +1364,9 @@ pub async fn dispatch_voice(
                 {
                     let s = Settings::load();
                     if s.routing != "manual" && (is_correction_signal(&n) || is_complex_task(&n)) {
-                        let medium = s
-                            .tiers
-                            .medium
-                            .clone()
-                            .or_else(|| (s.client.as_deref() == Some("claude")).then(|| "sonnet".to_string()));
+                        let medium = s.tiers.medium.clone().or_else(|| {
+                            (s.client.as_deref() == Some("claude")).then(|| "sonnet".to_string())
+                        });
                         if let Some(ref m) = medium {
                             let _ = agent.set_model(m).await;
                             app.state::<App>()
@@ -1145,7 +1398,9 @@ pub async fn dispatch_voice(
                     || is_uncertain_confusion(&reply));
             if ignored {
                 if std::env::var_os("VYRA_LOG").is_some() {
-                    eprintln!("[vyra] devam penceresinde sohbet/gürültü elendi: {asked:?} → {reply:?}");
+                    eprintln!(
+                        "[vyra] devam penceresinde sohbet/gürültü elendi: {asked:?} → {reply:?}"
+                    );
                 }
                 let _ = app.emit("pill-ignore", ());
                 break;
@@ -1153,7 +1408,9 @@ pub async fn dispatch_voice(
             // Gerçek bir iş/yanıt tamamlandı: ayarlı süre kadar devam penceresi aç (tekrar uyanma sözü gerekmesin).
             if !stopped && r.is_ok() {
                 let st_done = app.state::<App>();
-                st_done.session_turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                st_done
+                    .session_turns
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 *st_done.last_turn.lock().unwrap() = Some(std::time::Instant::now());
                 voice::engage_notify(&app, followup_duration());
             } else {
@@ -1224,7 +1481,8 @@ static OVERLAY_MON: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
 #[cfg(not(target_os = "linux"))]
 static OVERLAY_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static LAST_FX_ACTIVITY: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-static FX_MONS: Mutex<Option<(std::time::Instant, Vec<vyra_core::body::Monitor>)>> = Mutex::new(None);
+static FX_MONS: Mutex<Option<(std::time::Instant, Vec<vyra_core::body::Monitor>)>> =
+    Mutex::new(None);
 
 fn cursor_actively_controlled() -> bool {
     LAST_FX_ACTIVITY
@@ -1367,7 +1625,11 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
                 let gen = OVERLAY_GEN.load(std::sync::atomic::Ordering::Relaxed);
                 let a = app.clone();
                 std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_millis(if yielded { 240 } else { 440 }));
+                    std::thread::sleep(std::time::Duration::from_millis(if yielded {
+                        240
+                    } else {
+                        440
+                    }));
                     if OVERLAY_GEN.load(std::sync::atomic::Ordering::Relaxed) == gen {
                         let a2 = a.clone();
                         let _ = a.run_on_main_thread(move || overlay_hide(a2));
@@ -1375,7 +1637,10 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
                 });
             }
         }
-        FxEvent::Start { x, y } | FxEvent::Move { x, y } | FxEvent::Drag { x, y } | FxEvent::Click { x, y, .. } => {
+        FxEvent::Start { x, y }
+        | FxEvent::Move { x, y }
+        | FxEvent::Drag { x, y }
+        | FxEvent::Click { x, y, .. } => {
             if !Settings::load().cursor_fx {
                 return;
             }
@@ -1397,7 +1662,8 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
                     FxEvent::Click { btn, .. } => (2u8, Some(btn)),
                     _ => return,
                 };
-                let _ = app.run_on_main_thread(move || overlay_linux::push_event(mon, x, y, kind, btn));
+                let _ =
+                    app.run_on_main_thread(move || overlay_linux::push_event(mon, x, y, kind, btn));
             }
 
             #[cfg(not(target_os = "linux"))]
@@ -1438,7 +1704,10 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
                             .ok(),
                         };
                         if let Some(w) = w {
-                            let _ = w.set_size(tauri::PhysicalSize::new(mw.max(1) as u32, mh.max(1) as u32));
+                            let _ = w.set_size(tauri::PhysicalSize::new(
+                                mw.max(1) as u32,
+                                mh.max(1) as u32,
+                            ));
                             let _ = w.set_position(PhysicalPosition::new(mx, my));
                             let _ = w.set_ignore_cursor_events(true);
                             let _ = w.show();
@@ -1451,7 +1720,9 @@ fn handle_cursor_fx(app: &tauri::AppHandle, ev: vyra_core::cursor_fx::FxEvent) {
                     FxEvent::Start { .. } => json!({"t": "start", "x": lx, "y": ly}),
                     FxEvent::Move { .. } => json!({"t": "move", "x": lx, "y": ly}),
                     FxEvent::Drag { .. } => json!({"t": "drag", "x": lx, "y": ly}),
-                    FxEvent::Click { btn, .. } => json!({"t": "click", "x": lx, "y": ly, "btn": btn}),
+                    FxEvent::Click { btn, .. } => {
+                        json!({"t": "click", "x": lx, "y": ly, "btn": btn})
+                    }
                     _ => return,
                 };
                 let _ = app.emit_to("overlay", "cursor-fx", payload);
@@ -1477,15 +1748,19 @@ fn open_settings_pane(app: &tauri::AppHandle, pane: &str) {
             let _ = app.emit_to("settings", "settings-pane", pane);
             w
         }
-        None => match tauri::WebviewWindowBuilder::new(app, "settings", tauri::WebviewUrl::App(format!("settings.html#{pane}").into()))
-            .title("Vyra Ayarları")
-            .inner_size(900.0, 640.0)
-            .min_inner_size(900.0, 640.0)
-            .max_inner_size(900.0, 640.0)
-            .resizable(false)
-            .maximizable(false)
-            .center()
-            .build()
+        None => match tauri::WebviewWindowBuilder::new(
+            app,
+            "settings",
+            tauri::WebviewUrl::App(format!("settings.html#{pane}").into()),
+        )
+        .title("Vyra Ayarları")
+        .inner_size(900.0, 640.0)
+        .min_inner_size(900.0, 640.0)
+        .max_inner_size(900.0, 640.0)
+        .resizable(false)
+        .maximizable(false)
+        .center()
+        .build()
         {
             Ok(w) => w,
             Err(e) => return eprintln!("ayarlar penceresi: {e}"),
@@ -1526,7 +1801,10 @@ fn set_always_listen(on: bool, app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn languages() -> Vec<(&'static str, &'static str, &'static str)> {
-    vyra_core::langs::ALL.iter().map(|l| (l.code, l.native, l.english)).collect()
+    vyra_core::langs::ALL
+        .iter()
+        .map(|l| (l.code, l.native, l.english))
+        .collect()
 }
 
 #[tauri::command]
@@ -1540,7 +1818,11 @@ fn memory_get() -> vyra_core::memory::Memory {
 }
 
 #[tauri::command]
-fn memory_add(kind: String, key: String, value: String) -> Result<vyra_core::memory::Memory, String> {
+fn memory_add(
+    kind: String,
+    key: String,
+    value: String,
+) -> Result<vyra_core::memory::Memory, String> {
     let mut m = vyra_core::memory::Memory::load();
     m.remember_fact(&kind, &key, &value)?;
     m.save()?;
@@ -1589,7 +1871,11 @@ fn history_clear(app: tauri::AppHandle) -> Result<(), String> {
 
 /// Geçmişteki bir soruyu yeniden sorar.
 #[tauri::command]
-async fn history_ask(text: String, app: tauri::AppHandle, st: State<'_, App>) -> Result<(), String> {
+async fn history_ask(
+    text: String,
+    app: tauri::AppHandle,
+    st: State<'_, App>,
+) -> Result<(), String> {
     place_pill(&app);
     dispatch(text, app, st.inner()).await
 }
@@ -1864,11 +2150,18 @@ mod tests {
         assert_eq!(interrupt("durum nedir"), None, "kelime tam eşleşmeli");
         assert_eq!(interrupt("şunu da yap"), None);
         assert_eq!(interrupt(""), None);
-        assert_eq!(interrupt("Stopp, das andere Konto"), Some("das andere Konto".into()));
+        assert_eq!(
+            interrupt("Stopp, das andere Konto"),
+            Some("das andere Konto".into())
+        );
         assert_eq!(interrupt("Стоп!"), Some(String::new()));
         assert_eq!(interrupt("停止。打开浏览器"), Some("打开浏览器".into()));
         assert_eq!(interrupt("توقف"), Some(String::new()));
-        assert_eq!(interrupt("para qué sirve esto"), None, "İspanyolca 'için' durdurma değil");
+        assert_eq!(
+            interrupt("para qué sirve esto"),
+            None,
+            "İspanyolca 'için' durdurma değil"
+        );
         assert_eq!(interrupt("Nonstop müzik çal"), None);
         // Devam penceresi gürültü ve kafa karışıklığı süzgeci:
         assert!(super::is_uncertain_noise("Daz"));
@@ -1879,16 +2172,34 @@ mod tests {
         assert!(!super::is_uncertain_noise("Gönder."));
         assert!(!super::is_uncertain_noise("Bu şarkıyı geç."));
         assert!(super::is_uncertain_confusion("Teşekkürler."));
-        assert!(super::is_uncertain_confusion("Ne demek istediğini tam anlayamadım. \"Dur\" mu dedin?"));
-        assert!(!super::is_uncertain_confusion("MuzYiyorum grubuna mesajı gönderdim."));
-        assert!(super::is_correction_signal("İzlediğim videoyu başlatmadın ki önceki videoyu başlattın."));
-        assert!(super::is_correction_signal("Diğerini kapat demedim ki sadece videoyu durduracaktın."));
-        assert!(super::is_correction_signal("Hala şu an ekranda olan videoyu açmıyorsun."));
-        assert!(!super::is_correction_signal("YouTube'u açıp bir video başlatır mısın?"));
+        assert!(super::is_uncertain_confusion(
+            "Ne demek istediğini tam anlayamadım. \"Dur\" mu dedin?"
+        ));
+        assert!(!super::is_uncertain_confusion(
+            "MuzYiyorum grubuna mesajı gönderdim."
+        ));
+        assert!(super::is_correction_signal(
+            "İzlediğim videoyu başlatmadın ki önceki videoyu başlattın."
+        ));
+        assert!(super::is_correction_signal(
+            "Diğerini kapat demedim ki sadece videoyu durduracaktın."
+        ));
+        assert!(super::is_correction_signal(
+            "Hala şu an ekranda olan videoyu açmıyorsun."
+        ));
+        assert!(!super::is_correction_signal(
+            "YouTube'u açıp bir video başlatır mısın?"
+        ));
         assert!(super::is_complex_task("Rilata Opsage kullanıcısının profiline girip, Emirans.tv adlı sitesine girip Aşağıdaki 3'te modele tıklar mısın?"));
-        assert!(super::is_complex_task("Profili kapat, yayıncı modunu devre dışı bırak, sonra tekrardan profili aç."));
-        assert!(super::is_complex_task("Discord'u önüme getir, ondan sonra Renata Kullanıcısının profilini aç."));
-        assert!(super::is_complex_task("Ve orada Emirans CV adlı bir sitesi var onun. Onu açar mısın?"));
+        assert!(super::is_complex_task(
+            "Profili kapat, yayıncı modunu devre dışı bırak, sonra tekrardan profili aç."
+        ));
+        assert!(super::is_complex_task(
+            "Discord'u önüme getir, ondan sonra Renata Kullanıcısının profilini aç."
+        ));
+        assert!(super::is_complex_task(
+            "Ve orada Emirans CV adlı bir sitesi var onun. Onu açar mısın?"
+        ));
         assert!(!super::is_complex_task("Discord'u aç"));
         assert!(!super::is_complex_task("Kaydı başlat."));
         assert!(!super::is_complex_task("Bu model ney?"));

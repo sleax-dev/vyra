@@ -148,21 +148,45 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
         return None;
     }
     // Çoklu iş ("3. videoyu aç ve sesi %50 yap") ajana gider.
-    let raw_words: Vec<String> = text
-        .split_whitespace()
-        .map(crate::launch::fold)
-        .collect();
-    if raw_words.iter().any(|w| matches!(w.as_str(), "ve" | "sonra" | "and" | "then")) {
+    let raw_words: Vec<String> = text.split_whitespace().map(crate::launch::fold).collect();
+    if raw_words
+        .iter()
+        .any(|w| matches!(w.as_str(), "ve" | "sonra" | "and" | "then"))
+    {
         return None;
     }
     let has = |xs: &[&str]| xs.iter().any(|x| t.contains(x));
-    let video = has(&["video", "youtube", "twitch", "netflix", "film", "dizi", "stream"]);
+    let video = has(&[
+        "video", "youtube", "twitch", "netflix", "film", "dizi", "stream",
+    ]);
     let music = has(&[
-        "muzi", "sarki", "parca", "spotify", "music", "song", "podcast", "track",
-        "musik", "lied", "musique", "chanson", "musica", "cancion", "музык", "песн",
+        "muzi",
+        "sarki",
+        "parca",
+        "spotify",
+        "music",
+        "song",
+        "podcast",
+        "track",
+        "musik",
+        "lied",
+        "musique",
+        "chanson",
+        "musica",
+        "cancion",
+        "музык",
+        "песн",
     ]);
     let system = has(&[
-        "sistem", "bilgisayar", "pc", "genel", "system", "computer", "desktop", "ordinateur", "ordenador",
+        "sistem",
+        "bilgisayar",
+        "pc",
+        "genel",
+        "system",
+        "computer",
+        "desktop",
+        "ordinateur",
+        "ordenador",
     ]);
     let generic = has(&["medya", "media", "yayin", "audio", "ses"]);
     let target = if system {
@@ -176,8 +200,15 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
     };
 
     let has_word = |xs: &[&str]| raw_words.iter().any(|w| xs.contains(&w.as_str()));
-    let vol_cue = has(&["sesi", "sesin", "volume", "sound", "lautstarke", "volumen", "громкост"])
-        || has(&["le son", "du son"]);
+    let vol_cue = has(&[
+        "sesi",
+        "sesin",
+        "volume",
+        "sound",
+        "lautstarke",
+        "volumen",
+        "громкост",
+    ]) || has(&["le son", "du son"]);
 
     // Kısayol sözcükler: "sesi fulle" / "max volume" → %100, "sesi yarıya indir" / "half volume" → %50.
     // "son" (Türkçe son şarkı) ve "tam" (tamamdır) alt dize olarak asla ses komutu sayılmaz.
@@ -187,14 +218,18 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
         if max_cue && !has(&["kapat", "mute"]) {
             return Some((Media::VolumeSet(100), target));
         }
-        if has(&["yariya", "yarisi", "yarim", "half", "halfte", "moitie", "mitad"]) {
+        if has(&[
+            "yariya", "yarisi", "yarim", "half", "halfte", "moitie", "mitad",
+        ]) {
             return Some((Media::VolumeSet(50), target));
         }
     }
 
     // Yüzdeli ses ayarı: "sesi %50 yap", "set volume to 50%", "volume 30%".
     if (vol_cue
-        && has(&["yap", "getir", "ayarla", "cek", "set", "to", "yuzde", "percent", "prozent", "pourcent"]))
+        && has(&[
+            "yap", "getir", "ayarla", "cek", "set", "to", "yuzde", "percent", "prozent", "pourcent",
+        ]))
         || (vol_cue && text.contains('%'))
     {
         if let Some(pct) = extract_percent(text) {
@@ -203,16 +238,28 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
     }
 
     // Çok dilli ses düzeyi: "sesi kıs", "volume down", "turn down volume", "leiser", "lauter", "baisser le son", "subir volumen".
-    if vol_cue
-        || has(&["leiser", "lauter", "stumm", "mute", "unmute"])
-    {
+    if vol_cue || has(&["leiser", "lauter", "stumm", "mute", "unmute"]) {
         let m = if has(&["unmute", "entstumm"]) {
             Media::Unmute
         } else if has(&["kapat", "sustur", "mute", "stumm", "silenciar", "couper"]) {
             Media::Mute
-        } else if has(&["kis", "kiz", "azalt", "dusur", "indir", "down", "lower", "quieter", "softer", "leiser", "baisser", "bajar", "тише"]) {
+        } else if has(&[
+            "kis", "kiz", "azalt", "dusur", "indir", "down", "lower", "quieter", "softer",
+            "leiser", "baisser", "bajar", "тише",
+        ]) {
             Media::VolumeDown
-        } else if has(&["yukselt", "artir", "ac", "up", "louder", "higher", "lauter", "monter", "subir", "громче"]) {
+        } else if has(&[
+            "yukselt",
+            "artir",
+            "ac",
+            "up",
+            "louder",
+            "higher",
+            "lauter",
+            "monter",
+            "subir",
+            "громче",
+        ]) {
             Media::VolumeUp
         } else {
             return None;
@@ -222,38 +269,103 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
     if words > 5 {
         return None;
     }
-    let negated = has(&["gecme", "degistirme", "atlama", "durdurma", "dont", "nicht", "pas"]);
+    let negated = has(&[
+        "gecme",
+        "degistirme",
+        "atlama",
+        "durdurma",
+        "dont",
+        "nicht",
+        "pas",
+    ]);
     // Uygulama adina gecis ("spotify'a gec", "youtube'a gec") pencere degistirmedir, sarki atlama degil.
     let track_noun = has(&[
-        "sarki", "parca", "muzi", "video", "song", "music", "track", "bolum", "episode",
-        "lied", "chanson", "cancion", "песн",
+        "sarki", "parca", "muzi", "video", "song", "music", "track", "bolum", "episode", "lied",
+        "chanson", "cancion", "песн",
     ]);
     // Tek basina acik parca yonlendirme ("sonrakine gec", "next track", "previous song").
     if !negated && has(&["oncekine", "bir onceki", "previoustrack", "previoussong"]) {
         return Some((Media::Previous, target));
     }
-    if !negated && has(&["sonrakine", "siradakine", "bir sonraki", "nexttrack", "nextsong", "skipsong"]) {
+    if !negated
+        && has(&[
+            "sonrakine",
+            "siradakine",
+            "bir sonraki",
+            "nexttrack",
+            "nextsong",
+            "skipsong",
+        ])
+    {
         return Some((Media::Next, target));
     }
     if !(video || music || generic) {
         return None;
     }
     let next_verb = !negated
-        && (has(&["sonraki", "siradaki", "next", "atla", "skip", "uberspringen", "suivant", "siguiente", "следующ"])
-            || (track_noun
-                && (has_word(&["gec", "geci", "gecelim", "gecer", "degistir", "degistirelim", "diger", "obur"])
-                    || has(&["degistir", "diger sarki", "obur sarki", "diger parca", "diger video"]))));
+        && (has(&[
+            "sonraki",
+            "siradaki",
+            "next",
+            "atla",
+            "skip",
+            "uberspringen",
+            "suivant",
+            "siguiente",
+            "следующ",
+        ]) || (track_noun
+            && (has_word(&[
+                "gec",
+                "geci",
+                "gecelim",
+                "gecer",
+                "degistir",
+                "degistirelim",
+                "diger",
+                "obur",
+            ]) || has(&[
+                "degistir",
+                "diger sarki",
+                "obur sarki",
+                "diger parca",
+                "diger video",
+            ]))));
     let prev_verb = !negated
-        && (has(&["onceki", "previous", "vorherig", "precedent", "anterior", "предыдущ"])
-            || (track_noun && has(&["basa sar", "bastan cal", "geri al", "restart", "rewind"])));
+        && (has(&[
+            "onceki",
+            "previous",
+            "vorherig",
+            "precedent",
+            "anterior",
+            "предыдущ",
+        ]) || (track_noun && has(&["basa sar", "bastan cal", "geri al", "restart", "rewind"])));
     let m = if prev_verb {
         Media::Previous
     } else if next_verb {
         Media::Next
-    } else if !negated && has(&["durdur", "duraklat", "pause", "stop", "pausieren", "pausar", "пауз"]) {
+    } else if !negated
+        && has(&[
+            "durdur",
+            "duraklat",
+            "pause",
+            "stop",
+            "pausieren",
+            "pausar",
+            "пауз",
+        ])
+    {
         Media::Pause
-    } else if has(&["devam", "oynat", "resume", "play", "fortsetzen", "weiter", "reprendre", "reanudar", "продолж"])
-        || (video && has(&["baslat", "start"]))
+    } else if has(&[
+        "devam",
+        "oynat",
+        "resume",
+        "play",
+        "fortsetzen",
+        "weiter",
+        "reprendre",
+        "reanudar",
+        "продолж",
+    ]) || (video && has(&["baslat", "start"]))
         || (!video && has(&["cal"]) && !t.contains("calistir"))
     {
         Media::Play
@@ -410,7 +522,11 @@ fn playing_players() -> Vec<String> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn match_stream<'a>(streams: &'a [AudioStream], target: Target, app: Option<&str>) -> Vec<&'a AudioStream> {
+fn match_stream<'a>(
+    streams: &'a [AudioStream],
+    target: Target,
+    app: Option<&str>,
+) -> Vec<&'a AudioStream> {
     if let Some(q) = app.map(str::trim).filter(|s| !s.is_empty()) {
         let fq = crate::launch::fold(q);
         if matches!(fq.as_str(), "system" | "sistem" | "bilgisayar" | "pc") {
@@ -462,14 +578,17 @@ fn match_stream<'a>(streams: &'a [AudioStream], target: Target, app: Option<&str
             let active = playing_players();
             let mut hits = vec![];
             for p in &active {
-                let short = p.trim_start_matches("org.mpris.MediaPlayer2.").to_lowercase();
+                let short = p
+                    .trim_start_matches("org.mpris.MediaPlayer2.")
+                    .to_lowercase();
                 for s in streams {
                     let la = s.app.to_lowercase();
                     let lm = s.media.to_lowercase();
                     let m = if is_browser(&short) {
                         is_browser(&la) || lm.contains("youtube")
                     } else {
-                        short.contains(&la) || la.contains(short.split('.').next().unwrap_or(&short))
+                        short.contains(&la)
+                            || la.contains(short.split('.').next().unwrap_or(&short))
                     };
                     if m && !hits.iter().any(|x: &&AudioStream| x.id == s.id) {
                         hits.push(s);
@@ -521,7 +640,10 @@ pub fn run_with_app(m: Media, target: Target, app: Option<&str>) -> Result<Strin
         if !streams.is_empty() {
             lines.push("Ses akışları:".into());
             for s in streams {
-                let v = s.volume_pct.map(|p| format!("%{p}")).unwrap_or_else(|| "?".into());
+                let v = s
+                    .volume_pct
+                    .map(|p| format!("%{p}"))
+                    .unwrap_or_else(|| "?".into());
                 lines.push(format!("- #{} {} (\"{}\"): {}", s.id, s.app, s.media, v));
             }
         }
@@ -535,7 +657,12 @@ pub fn run_with_app(m: Media, target: Target, app: Option<&str>) -> Result<Strin
 
     // Uygulama / çalan medya özelinde ses kontrolü (Target::System veya app="system" değilse).
     let explicit_system = target == Target::System
-        || app.is_some_and(|a| matches!(crate::launch::fold(a).as_str(), "system" | "sistem" | "bilgisayar" | "pc"));
+        || app.is_some_and(|a| {
+            matches!(
+                crate::launch::fold(a).as_str(),
+                "system" | "sistem" | "bilgisayar" | "pc"
+            )
+        });
     if matches!(
         m,
         Media::VolumeSet(_) | Media::VolumeUp | Media::VolumeDown | Media::Mute | Media::Unmute
@@ -563,19 +690,32 @@ pub fn run_with_app(m: Media, target: Target, app: Option<&str>) -> Result<Strin
                 let id = s.id.to_string();
                 match m {
                     Media::VolumeSet(p) => {
-                        ok(Command::new("pactl").args(["set-sink-input-volume", &id, &format!("{p}%")]))?;
+                        ok(Command::new("pactl").args([
+                            "set-sink-input-volume",
+                            &id,
+                            &format!("{p}%"),
+                        ]))?;
                         if p > 0 {
-                            let _ = ok(Command::new("pactl").args(["set-sink-input-mute", &id, "0"]));
+                            let _ =
+                                ok(Command::new("pactl").args(["set-sink-input-mute", &id, "0"]));
                         }
                     }
                     Media::VolumeUp => {
                         let next = (s.volume_pct.unwrap_or(50) + 15).min(100);
-                        ok(Command::new("pactl").args(["set-sink-input-volume", &id, &format!("{next}%")]))?;
+                        ok(Command::new("pactl").args([
+                            "set-sink-input-volume",
+                            &id,
+                            &format!("{next}%"),
+                        ]))?;
                         let _ = ok(Command::new("pactl").args(["set-sink-input-mute", &id, "0"]));
                     }
                     Media::VolumeDown => {
                         let next = s.volume_pct.unwrap_or(50).saturating_sub(15);
-                        ok(Command::new("pactl").args(["set-sink-input-volume", &id, &format!("{next}%")]))?;
+                        ok(Command::new("pactl").args([
+                            "set-sink-input-volume",
+                            &id,
+                            &format!("{next}%"),
+                        ]))?;
                     }
                     Media::Mute => {
                         ok(Command::new("pactl").args(["set-sink-input-mute", &id, "1"]))?;
@@ -608,11 +748,14 @@ pub fn run_with_app(m: Media, target: Target, app: Option<&str>) -> Result<Strin
     }
 
     match m {
-        Media::VolumeUp => ok(Command::new("wpctl").args(["set-volume", "-l", "1.0", SINK, "10%+"]))
-            .and_then(|_| ok(Command::new("wpctl").args(["set-mute", SINK, "0"])))
-            .map(|_| done_text(m)),
-        Media::VolumeDown => ok(Command::new("wpctl").args(["set-volume", SINK, "10%-"]))
-            .map(|_| done_text(m)),
+        Media::VolumeUp => {
+            ok(Command::new("wpctl").args(["set-volume", "-l", "1.0", SINK, "10%+"]))
+                .and_then(|_| ok(Command::new("wpctl").args(["set-mute", SINK, "0"])))
+                .map(|_| done_text(m))
+        }
+        Media::VolumeDown => {
+            ok(Command::new("wpctl").args(["set-volume", SINK, "10%-"])).map(|_| done_text(m))
+        }
         Media::VolumeSet(p) => {
             ok(Command::new("wpctl").args(["set-volume", "-l", "1.0", SINK, &format!("{p}%")]))?;
             if p > 0 {
@@ -620,8 +763,12 @@ pub fn run_with_app(m: Media, target: Target, app: Option<&str>) -> Result<Strin
             }
             Ok(done_text(m))
         }
-        Media::Mute => ok(Command::new("wpctl").args(["set-mute", SINK, "1"])).map(|_| done_text(m)),
-        Media::Unmute => ok(Command::new("wpctl").args(["set-mute", SINK, "0"])).map(|_| done_text(m)),
+        Media::Mute => {
+            ok(Command::new("wpctl").args(["set-mute", SINK, "1"])).map(|_| done_text(m))
+        }
+        Media::Unmute => {
+            ok(Command::new("wpctl").args(["set-mute", SINK, "0"])).map(|_| done_text(m))
+        }
         _ => mpris(m, target, app),
     }
 }
@@ -640,9 +787,20 @@ pub fn titles_match(a: &str, b: &str) -> bool {
             }
         }
         for suf in [
-            "— Zen Browser", "— Mozilla Firefox", "- Google Chrome", "- Chromium",
-            "- Brave", "- Microsoft Edge", "- Vivaldi", "- Opera",
-            "- YouTube", "- Twitch", "- Vimeo", "- SoundCloud", "| Netflix", "| Spotify",
+            "— Zen Browser",
+            "— Mozilla Firefox",
+            "- Google Chrome",
+            "- Chromium",
+            "- Brave",
+            "- Microsoft Edge",
+            "- Vivaldi",
+            "- Opera",
+            "- YouTube",
+            "- Twitch",
+            "- Vimeo",
+            "- SoundCloud",
+            "| Netflix",
+            "| Spotify",
         ] {
             if let Some((head, _)) = t.rsplit_once(suf) {
                 t = head.trim_end();
@@ -737,7 +895,10 @@ fn mpris_status() -> Vec<String> {
             } else if p.artist.is_empty() {
                 format!("- {}: {} — \"{}\"", p.short, p.status, p.title)
             } else {
-                format!("- {}: {} — \"{}\" ({})", p.short, p.status, p.title, p.artist)
+                format!(
+                    "- {}: {} — \"{}\" ({})",
+                    p.short, p.status, p.title, p.artist
+                )
             }
         })
         .collect()
@@ -795,7 +956,10 @@ fn mpris(m: Media, target: Target, app: Option<&str>) -> Result<String, String> 
     if let Some(q) = app_q {
         let fq = crate::launch::fold(q);
         if !matches!(fq.as_str(), "system" | "sistem" | "bilgisayar" | "pc") {
-            let generic_browser = matches!(fq.as_str(), "zen" | "firefox" | "chrome" | "youtube" | "video" | "tarayici" | "browser");
+            let generic_browser = matches!(
+                fq.as_str(),
+                "zen" | "firefox" | "chrome" | "youtube" | "video" | "tarayici" | "browser"
+            );
             let generic_music = matches!(fq.as_str(), "muzik" | "music" | "sarki");
             let filtered: Vec<MprisPlayer> = all
                 .iter()
@@ -843,25 +1007,58 @@ fn mpris(m: Media, target: Target, app: Option<&str>) -> Result<String, String> 
     // ÇOKLU TARAYICI MEDYA SEKMESİ KORUMASI (YouTube, Twitch, Vimeo, Netflix, SoundCloud, Spotify Web vb.):
     // Kullanıcı tarayıcıda bir medya sekmesine bakarken (veya tarayıcıda ≥2 ses akışı varken) tarayıcı
     // MPRIS'i arka plandaki BAŞKA bir medyaya bağlıysa, MPRIS ile yanlış sekmeyi başlatıp/durdurma!
-    let browser_streams = list_streams().into_iter().filter(|s| is_browser(&s.app)).count();
+    let browser_streams = list_streams()
+        .into_iter()
+        .filter(|s| is_browser(&s.app))
+        .count();
     let is_web_media_caption = |cap: &str| -> bool {
         let l = cap.to_lowercase();
         const SITES: &[&str] = &[
-            "youtube", "twitch", "vimeo", "netflix", "kick", "soundcloud", "spotify",
-            "disney+", "prime video", "bilibili", "dailymotion", "apple music", "deezer",
-            "plex", "jellyfin", "crunchyroll",
+            "youtube",
+            "twitch",
+            "vimeo",
+            "netflix",
+            "kick",
+            "soundcloud",
+            "spotify",
+            "disney+",
+            "prime video",
+            "bilibili",
+            "dailymotion",
+            "apple music",
+            "deezer",
+            "plex",
+            "jellyfin",
+            "crunchyroll",
         ];
         SITES.iter().any(|s| l.contains(s))
     };
     let check_browser_mismatch = |p: &MprisPlayer| -> Result<(), String> {
-        if !is_browser(&p.bus) || p.title.is_empty() || !matches!(m, Media::Play | Media::Pause | Media::Toggle) {
+        if !is_browser(&p.bus)
+            || p.title.is_empty()
+            || !matches!(m, Media::Play | Media::Pause | Media::Toggle)
+        {
             return Ok(());
         }
         // Ajan özellikle arka plandaki o başlığı hedeflediyse izin ver.
         if let Some(q) = app_q {
             let fq = crate::launch::fold(q);
-            let generic = matches!(fq.as_str(), "zen" | "firefox" | "chrome" | "chromium" | "brave" | "edge" | "youtube" | "video" | "tarayici" | "browser");
-            if !generic && (titles_match(q, &p.title) || crate::launch::fold(&p.title).contains(&fq)) {
+            let generic = matches!(
+                fq.as_str(),
+                "zen"
+                    | "firefox"
+                    | "chrome"
+                    | "chromium"
+                    | "brave"
+                    | "edge"
+                    | "youtube"
+                    | "video"
+                    | "tarayici"
+                    | "browser"
+            );
+            if !generic
+                && (titles_match(q, &p.title) || crate::launch::fold(&p.title).contains(&fq))
+            {
                 return Ok(());
             }
         }
@@ -909,7 +1106,10 @@ fn mpris(m: Media, target: Target, app: Option<&str>) -> Result<String, String> 
                 for p in &players {
                     let _ = call(p, "Pause");
                 }
-                return Ok(players.first().map(fmt_done).unwrap_or_else(|| done_text(m)));
+                return Ok(players
+                    .first()
+                    .map(fmt_done)
+                    .unwrap_or_else(|| done_text(m)));
             }
             for p in &playing {
                 check_browser_mismatch(p)?;
@@ -918,7 +1118,10 @@ fn mpris(m: Media, target: Target, app: Option<&str>) -> Result<String, String> 
                 call(p, "Pause")?;
             }
             *LAST.lock().unwrap() = playing.first().map(|p| p.bus.clone());
-            Ok(playing.first().map(|p| fmt_done(p)).unwrap_or_else(|| done_text(m)))
+            Ok(playing
+                .first()
+                .map(|p| fmt_done(p))
+                .unwrap_or_else(|| done_text(m)))
         }
         Media::Play => {
             let last = LAST.lock().unwrap().clone();
@@ -961,7 +1164,9 @@ pub fn run(m: Media, _target: Target) -> Result<(), String> {
         Media::Mute | Media::Unmute => (173, 1),
         Media::VolumeDown => (174, 5),
         Media::VolumeUp => (175, 5),
-        Media::VolumeSet(_) | Media::Status => return Err("Windows'ta yüzdeli ses ayarı henüz yok".into()),
+        Media::VolumeSet(_) | Media::Status => {
+            return Err("Windows'ta yüzdeli ses ayarı henüz yok".into())
+        }
     };
     let ps = format!("$w = New-Object -ComObject WScript.Shell; 1..{n} | ForEach-Object {{ $w.SendKeys([char]{vk}) }}");
     ok(Command::new("powershell").args(["-NoProfile", "-Command", &ps]))
@@ -1007,15 +1212,28 @@ mod tests {
     #[test]
     fn medya_niyeti() {
         let m = |t: &str| intent(t).map(|x| x.0);
-        assert_eq!(intent("videoyu durdur"), Some((Media::Pause, Target::Video)));
-        assert_eq!(m("Sesi biraz kız."), Some(Media::VolumeDown), "Whisper eş sesi");
+        assert_eq!(
+            intent("videoyu durdur"),
+            Some((Media::Pause, Target::Video))
+        );
+        assert_eq!(
+            m("Sesi biraz kız."),
+            Some(Media::VolumeDown),
+            "Whisper eş sesi"
+        );
         assert_eq!(m("Videoyu duraklat"), Some(Media::Pause));
         assert_eq!(intent("müziği durdur"), Some((Media::Pause, Target::Music)));
         assert_eq!(m("şarkıyı devam ettir"), Some(Media::Play));
         assert_eq!(m("videoya devam et"), Some(Media::Play));
         assert_eq!(m("videoyu başlat"), Some(Media::Play));
-        assert!(titles_match("(1) 24 SAATTE OYUN YAPTIM?! - YouTube — Zen Browser", "24 SAATTE OYUN YAPTIM?!"));
-        assert!(!titles_match("(1) 24 SAATTE OYUN YAPTIM?! - YouTube — Zen Browser", "Eray, Yapay Zekaya 200 Dolar Veriyor"));
+        assert!(titles_match(
+            "(1) 24 SAATTE OYUN YAPTIM?! - YouTube — Zen Browser",
+            "24 SAATTE OYUN YAPTIM?!"
+        ));
+        assert!(!titles_match(
+            "(1) 24 SAATTE OYUN YAPTIM?! - YouTube — Zen Browser",
+            "Eray, Yapay Zekaya 200 Dolar Veriyor"
+        ));
         assert_eq!(m("müzik çal"), Some(Media::Play));
         assert_eq!(m("sonraki şarkı"), Some(Media::Next));
         assert_eq!(m("sonraki şarkıya geç"), Some(Media::Next));
@@ -1028,12 +1246,28 @@ mod tests {
         assert_eq!(m("öncekine dön"), Some(Media::Previous));
         assert_eq!(m("önceki şarkıya geç"), Some(Media::Previous));
         assert_eq!(m("şarkıyı geçme"), None);
-        assert_eq!(followup_intent("Bunu geç"), Some((Media::Next, Target::Any)));
-        assert_eq!(followup_intent("Bunu da geç"), Some((Media::Next, Target::Any)));
-        assert_eq!(followup_intent("Bunda geçi."), Some((Media::Next, Target::Any)));
-        assert_eq!(followup_intent("Şunu değiştir"), Some((Media::Next, Target::Any)));
+        assert_eq!(
+            followup_intent("Bunu geç"),
+            Some((Media::Next, Target::Any))
+        );
+        assert_eq!(
+            followup_intent("Bunu da geç"),
+            Some((Media::Next, Target::Any))
+        );
+        assert_eq!(
+            followup_intent("Bunda geçi."),
+            Some((Media::Next, Target::Any))
+        );
+        assert_eq!(
+            followup_intent("Şunu değiştir"),
+            Some((Media::Next, Target::Any))
+        );
         assert_eq!(followup_intent("Durdur"), Some((Media::Pause, Target::Any)));
-        assert_eq!(followup_intent("Sağdan geç"), None, "oyun/sohbet yönü medya değil");
+        assert_eq!(
+            followup_intent("Sağdan geç"),
+            None,
+            "oyun/sohbet yönü medya değil"
+        );
         assert_eq!(followup_intent("Bunu geçme"), None);
         assert_eq!(m("sesi kıs"), Some(Media::VolumeDown));
         assert_eq!(m("sesi aç"), Some(Media::VolumeUp));
@@ -1042,7 +1276,10 @@ mod tests {
         assert_eq!(m("sesi kapat"), Some(Media::Mute));
         assert_eq!(m("pause the video"), Some(Media::Pause));
         // Yüzdeli ses ayarı:
-        assert_eq!(intent("sesi %50 yap"), Some((Media::VolumeSet(50), Target::Any)));
+        assert_eq!(
+            intent("sesi %50 yap"),
+            Some((Media::VolumeSet(50), Target::Any))
+        );
         assert_eq!(
             intent("videonun sesini yüzde elliye getir"),
             Some((Media::VolumeSet(50), Target::Video))
@@ -1086,7 +1323,10 @@ mod tests {
             assert_eq!(intent(t), None, "{t}");
         }
         assert_eq!(Media::parse("volume_set", Some(125)), None);
-        assert_eq!(Media::parse("volume_set", Some(25)), Some(Media::VolumeSet(25)));
+        assert_eq!(
+            Media::parse("volume_set", Some(25)),
+            Some(Media::VolumeSet(25))
+        );
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]

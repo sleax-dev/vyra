@@ -18,7 +18,9 @@ use std::{
 use wayland_client::{
     backend::{Backend, ObjectId},
     globals::{registry_queue_init, GlobalListContents},
-    protocol::{wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry, wl_surface::WlSurface},
+    protocol::{
+        wl_compositor::WlCompositor, wl_region::WlRegion, wl_registry, wl_surface::WlSurface,
+    },
     Connection, Dispatch, Proxy, QueueHandle,
 };
 
@@ -199,7 +201,8 @@ fn apply_wayland_empty_input(gdkw: &gdk::Window) {
     let mut guard = WL_HELPER.lock().unwrap();
     let need_init = guard.as_ref().is_none_or(|h| h.disp != disp as usize);
     if need_init {
-        let conn = Connection::from_backend(unsafe { Backend::from_foreign_display(disp as *mut _) });
+        let conn =
+            Connection::from_backend(unsafe { Backend::from_foreign_display(disp as *mut _) });
         if let Ok((globals, q)) = registry_queue_init::<WlSt>(&conn) {
             let qh = q.handle();
             if let Ok(comp) = globals.bind::<WlCompositor, _, _>(&qh, 1..=4, ()) {
@@ -298,7 +301,11 @@ fn palette_trail(accent: &str, light: bool) -> ([Rgb; 3], Rgb) {
             to_f(245, 158, 11),
         ),
         _ => (
-            [to_f(161, 161, 170), to_f(228, 228, 231), to_f(255, 255, 255)],
+            [
+                to_f(161, 161, 170),
+                to_f(228, 228, 231),
+                to_f(255, 255, 255),
+            ],
             to_f(244, 244, 246),
         ),
     }
@@ -315,7 +322,13 @@ fn rounded_rect(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64
 }
 
 /// Boncuk/ek yeri olmadan tek parça sivrilen kuyruk poligonu çizer (Linear/Figma kalitesi).
-fn draw_tapered_ribbon(cr: &gtk::cairo::Context, pts: &[TrailPt], now: Instant, ttl: f64, tr: [Rgb; 3]) {
+fn draw_tapered_ribbon(
+    cr: &gtk::cairo::Context,
+    pts: &[TrailPt],
+    now: Instant,
+    ttl: f64,
+    tr: [Rgb; 3],
+) {
     let n = pts.len();
     if n < 2 {
         return;
@@ -341,7 +354,11 @@ fn draw_tapered_ribbon(cr: &gtk::cairo::Context, pts: &[TrailPt], now: Instant, 
             (pts[i + 1].x - pts[i - 1].x, pts[i + 1].y - pts[i - 1].y)
         };
         let len = dx.hypot(dy);
-        let (nx, ny) = if len > 0.001 { (-dy / len, dx / len) } else { (0.0, 0.0) };
+        let (nx, ny) = if len > 0.001 {
+            (-dy / len, dx / len)
+        } else {
+            (0.0, 0.0)
+        };
         let frac = i as f64 / (n - 1) as f64;
         let age = (1.0 - now.duration_since(p.t).as_secs_f64() / ttl).clamp(0.0, 1.0);
         // Kuyrukta sıfıra inen, uçta yuvarlak kapanan zarif sivrilme.
@@ -469,7 +486,13 @@ fn draw_frame(st: &mut FxState, cr: &gtk::cairo::Context, w: f64, h: f64) {
                 .map(|t| (1.0 - now.duration_since(t).as_secs_f64() / 0.22).clamp(0.0, 1.0))
                 .unwrap_or(0.0);
             cr.set_source_rgba(dot_col.0, dot_col.1, dot_col.2, a);
-            cr.arc(px + 11.0, py + bh * 0.5, 2.7 + click_boost * 1.1, 0.0, PI * 2.0);
+            cr.arc(
+                px + 11.0,
+                py + bh * 0.5,
+                2.7 + click_boost * 1.1,
+                0.0,
+                PI * 2.0,
+            );
             let _ = cr.fill();
 
             // "Vyra" yazısı
@@ -522,26 +545,26 @@ fn ensure_window() -> Rc<RefCell<FxState>> {
             false
         });
 
-            let init_s = vyra_core::settings::Settings::load();
-            let rc = Rc::new(RefCell::new(FxState {
-                win: win.clone(),
-                area: area.clone(),
-                mon: None,
-                placed: (0, 0, 1920, 1080),
-                visible: false,
-                active: false,
-                last_active: Instant::now(),
-                last_click: None,
-                cur: None,
-                badge_pos: None,
-                badge_alpha: 0.0,
-                trail: Vec::with_capacity(64),
-                ripples: Vec::with_capacity(8),
-                tick_running: false,
-                accent: init_s.accent_key().to_string(),
-                light: init_s.theme_mode() == "light",
-                hide_at: None,
-            }));
+        let init_s = vyra_core::settings::Settings::load();
+        let rc = Rc::new(RefCell::new(FxState {
+            win: win.clone(),
+            area: area.clone(),
+            mon: None,
+            placed: (0, 0, 1920, 1080),
+            visible: false,
+            active: false,
+            last_active: Instant::now(),
+            last_click: None,
+            cur: None,
+            badge_pos: None,
+            badge_alpha: 0.0,
+            trail: Vec::with_capacity(64),
+            ripples: Vec::with_capacity(8),
+            tick_running: false,
+            accent: init_s.accent_key().to_string(),
+            light: init_s.theme_mode() == "light",
+            hide_at: None,
+        }));
 
         let rc_draw = rc.clone();
         area.connect_draw(move |da, cr| {
@@ -579,10 +602,8 @@ fn ensure_tick(rc: &Rc<RefCell<FxState>>) {
         if st.active && idle_s > timing.idle_fade {
             st.active = false;
         }
-        let empty_fx = !st.active
-            && st.trail.is_empty()
-            && st.ripples.is_empty()
-            && st.badge_alpha <= 0.03;
+        let empty_fx =
+            !st.active && st.trail.is_empty() && st.ripples.is_empty() && st.badge_alpha <= 0.03;
         let forced_hide = st.hide_at.is_some_and(|t| now >= t) || idle_s > timing.hide_after;
         if empty_fx || forced_hide {
             st.active = false;
@@ -692,7 +713,12 @@ pub fn push_event(mon: Rect, gx: i32, gy: i32, kind: u8, btn: Option<String>) {
                     st.badge_pos = Some((x, y));
                 }
                 st.last_click = Some(now);
-                st.ripples.push(Ripple { x, y, t: now, right });
+                st.ripples.push(Ripple {
+                    x,
+                    y,
+                    t: now,
+                    right,
+                });
                 if b == "double" {
                     st.ripples.push(Ripple {
                         x,
@@ -716,10 +742,9 @@ pub fn push_event(mon: Rect, gx: i32, gy: i32, kind: u8, btn: Option<String>) {
                 if delay > 0 {
                     std::thread::sleep(Duration::from_millis(delay));
                 }
-                let matched = ACTUAL_ORIGIN
-                    .lock()
-                    .unwrap()
-                    .is_some_and(|(m, (ox, oy))| m == mon && (ox - px).abs() <= 4 && (oy - py).abs() <= 48);
+                let matched = ACTUAL_ORIGIN.lock().unwrap().is_some_and(|(m, (ox, oy))| {
+                    m == mon && (ox - px).abs() <= 4 && (oy - py).abs() <= 48
+                });
                 if delay > 0 && matched {
                     break;
                 }
@@ -751,7 +776,8 @@ pub fn finish(yielded: bool) {
             if yielded {
                 st.trail.clear();
             }
-            st.hide_at = Some(Instant::now() + Duration::from_millis(if yielded { 180 } else { 320 }));
+            st.hide_at =
+                Some(Instant::now() + Duration::from_millis(if yielded { 180 } else { 320 }));
             if st.visible {
                 st.area.queue_draw();
             }

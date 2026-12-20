@@ -27,7 +27,14 @@ impl WindowsBody {
         }
     }
 
-    fn emit_fx_glide(&self, from: (i32, i32), to: (i32, i32), _steps: usize, _step_ms: u64, drag: bool) {
+    fn emit_fx_glide(
+        &self,
+        from: (i32, i32),
+        to: (i32, i32),
+        _steps: usize,
+        _step_ms: u64,
+        drag: bool,
+    ) {
         let mode = vyra_core::settings::Settings::load();
         let (pts, step_ms) = crate::plan_glide(from, to, mode.speed_mode());
         std::thread::spawn(move || {
@@ -87,14 +94,25 @@ $g.Dispose(); $bmp.Dispose()
 
 fn ps(script: &str) -> BodyResult<String> {
     let out = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
         .output()
         .map_err(|e| format!("powershell çalıştırılamadı: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { "powershell başarısız".into() } else { err })
+        Err(if err.is_empty() {
+            "powershell başarısız".into()
+        } else {
+            err
+        })
     }
 }
 
@@ -155,7 +173,10 @@ ConvertTo-Json -InputObject $out -Compress
 
     fn screenshots(&self, monitor: Option<&str>) -> BodyResult<Vec<Shot>> {
         let (img, ws, ms) = self.capture_all()?;
-        if let Some(q) = monitor.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+        if let Some(q) = monitor
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all")
+        {
             let found = if q.eq_ignore_ascii_case("primary") || q.eq_ignore_ascii_case("ana") {
                 ms.iter().find(|m| m.primary)
             } else {
@@ -195,7 +216,12 @@ ConvertTo-Json -InputObject $out -Compress
         shot::encode_region_with_step(&img, ws, Some(region), Some("zoom".into()), MAX, 100, 50)
     }
 
-    fn snapshot(&self, app: Option<&str>, query: Option<&str>, max_nodes: usize) -> BodyResult<Vec<Node>> {
+    fn snapshot(
+        &self,
+        app: Option<&str>,
+        query: Option<&str>,
+        max_nodes: usize,
+    ) -> BodyResult<Vec<Node>> {
         let app_q = app.unwrap_or("").replace('\'', "''").to_lowercase();
         let q = query.unwrap_or("").replace('\'', "''").to_lowercase();
         let lim = max_nodes.clamp(10, 200);
@@ -274,7 +300,10 @@ ConvertTo-Json -InputObject $out -Compress
             Button::Double => (0x0002u32, 0x0004u32, 2),
         };
         if fx && steps > 1 {
-            vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Move { x: start.0, y: start.1 });
+            vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Move {
+                x: start.0,
+                y: start.1,
+            });
             self.emit_fx_glide(start, (x, y), steps, step_ms, false);
         }
         let move_script = format!(
@@ -395,7 +424,9 @@ ConvertTo-Json -InputObject $out -Compress
             Dir::Right => (0x01000u32, delta),
             Dir::Left => (0x01000u32, -delta),
         };
-        let script = format!("{WIN32_MOUSE_TYPE}\n[VyraInput]::mouse_event({flag}, 0, 0, {val}, [VyraInput]::TAG)");
+        let script = format!(
+            "{WIN32_MOUSE_TYPE}\n[VyraInput]::mouse_event({flag}, 0, 0, {val}, [VyraInput]::TAG)"
+        );
         ps(&script).map(|_| ())
     }
 }
@@ -454,7 +485,15 @@ public static class VyraMouseWatch {
         use std::io::{BufRead, BufReader};
         use std::process::Stdio;
         let Ok(mut child) = Command::new("powershell")
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", script])
+            .args([
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

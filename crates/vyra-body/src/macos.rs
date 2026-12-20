@@ -31,7 +31,14 @@ impl MacBody {
         }
     }
 
-    fn emit_fx_glide(&self, from: (i32, i32), to: (i32, i32), _steps: usize, _step_ms: u64, drag: bool) {
+    fn emit_fx_glide(
+        &self,
+        from: (i32, i32),
+        to: (i32, i32),
+        _steps: usize,
+        _step_ms: u64,
+        drag: bool,
+    ) {
         let mode = vyra_core::settings::Settings::load();
         let (pts, step_ms) = crate::plan_glide(from, to, mode.speed_mode());
         std::thread::spawn(move || {
@@ -93,7 +100,11 @@ fn jxa(script: &str) -> BodyResult<String> {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        Err(if err.is_empty() { "osascript başarısız".into() } else { err })
+        Err(if err.is_empty() {
+            "osascript başarısız".into()
+        } else {
+            err
+        })
     }
 }
 
@@ -137,7 +148,10 @@ JSON.stringify(out);
 
     fn screenshots(&self, monitor: Option<&str>) -> BodyResult<Vec<Shot>> {
         let (img, ws, ms) = self.capture_all()?;
-        if let Some(q) = monitor.map(str::trim).filter(|s| !s.is_empty() && *s != "all") {
+        if let Some(q) = monitor
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all")
+        {
             let found = if q.eq_ignore_ascii_case("primary") || q.eq_ignore_ascii_case("ana") {
                 ms.iter().find(|m| m.primary)
             } else {
@@ -177,7 +191,12 @@ JSON.stringify(out);
         shot::encode_region_with_step(&img, ws, Some(region), Some("zoom".into()), MAX, 100, 50)
     }
 
-    fn snapshot(&self, app: Option<&str>, query: Option<&str>, max_nodes: usize) -> BodyResult<Vec<Node>> {
+    fn snapshot(
+        &self,
+        app: Option<&str>,
+        query: Option<&str>,
+        max_nodes: usize,
+    ) -> BodyResult<Vec<Node>> {
         let app_js = serde_json::to_string(app.unwrap_or("")).map_err(|e| e.to_string())?;
         let q_js = serde_json::to_string(query.unwrap_or("")).map_err(|e| e.to_string())?;
         let lim = max_nodes.clamp(10, 200);
@@ -249,12 +268,15 @@ JSON.stringify(out);
             Button::Double => "double",
         };
         let (down, up, btn, clicks) = match button {
-            Button::Left => (1, 2, 0, 1),   // kCGEventLeftMouseDown/Up
-            Button::Right => (3, 4, 1, 1),  // kCGEventRightMouseDown/Up
+            Button::Left => (1, 2, 0, 1),  // kCGEventLeftMouseDown/Up
+            Button::Right => (3, 4, 1, 1), // kCGEventRightMouseDown/Up
             Button::Double => (1, 2, 0, 2),
         };
         if fx && steps > 1 {
-            vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Move { x: start.0, y: start.1 });
+            vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Move {
+                x: start.0,
+                y: start.1,
+            });
             self.emit_fx_glide(start, (x, y), steps, step_ms, false);
         }
         let delay_s = (step_ms as f64) / 1000.0;
@@ -381,7 +403,9 @@ post($.CGEventCreateMouseEvent(null, 2, p1, 0));
             .spawn()
             .map_err(|e| format!("pbcopy çalıştırılamadı: {e}"))?;
         if let Some(mut stdin) = child.stdin.take() {
-            stdin.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            stdin
+                .write_all(text.as_bytes())
+                .map_err(|e| e.to_string())?;
         }
         let _ = child.wait();
         self.key("cmd+v")

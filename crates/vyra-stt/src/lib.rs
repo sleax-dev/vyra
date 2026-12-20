@@ -54,13 +54,55 @@ fn build_prompt(lang: Option<&str>, wake: &str, extra_vocab: &[String]) -> Strin
 }
 
 const PROMPT_WORDS: &[&str] = &[
-    "hey", "vyra", "türkçe", "komutlar", "commands", "befehle", "commandes", "comandos",
-    "zen", "browser", "google", "youtube", "spotify", "discord", "chrome", "whatsapp", "steam",
-    "şarkıyı", "geç", "sesi", "kıs", "videoyu", "durdur", "pencereyi", "aç", "mesaj", "yaz",
-    "skip", "song", "volume", "down", "pause", "video", "open", "window",
-    "lied", "überspringen", "leiser", "pausieren",
-    "chanson", "suivante", "baisser", "le", "son",
-    "siguiente", "canción", "bajar", "volumen", "pausar",
+    "hey",
+    "vyra",
+    "türkçe",
+    "komutlar",
+    "commands",
+    "befehle",
+    "commandes",
+    "comandos",
+    "zen",
+    "browser",
+    "google",
+    "youtube",
+    "spotify",
+    "discord",
+    "chrome",
+    "whatsapp",
+    "steam",
+    "şarkıyı",
+    "geç",
+    "sesi",
+    "kıs",
+    "videoyu",
+    "durdur",
+    "pencereyi",
+    "aç",
+    "mesaj",
+    "yaz",
+    "skip",
+    "song",
+    "volume",
+    "down",
+    "pause",
+    "video",
+    "open",
+    "window",
+    "lied",
+    "überspringen",
+    "leiser",
+    "pausieren",
+    "chanson",
+    "suivante",
+    "baisser",
+    "le",
+    "son",
+    "siguiente",
+    "canción",
+    "bajar",
+    "volumen",
+    "pausar",
 ];
 
 impl Transcriber {
@@ -86,7 +128,9 @@ impl Transcriber {
         };
         // Ekran kartı ilk çalıştırmada programlarını derler (~5 sn): bunu yüklemede yap, ilk komut beklemesin.
         if use_gpu {
-            let noise: Vec<f32> = (0..16_000).map(|i| ((i * 7919 % 200) as f32 - 100.0) * 1e-4).collect();
+            let noise: Vec<f32> = (0..16_000)
+                .map(|i| ((i * 7919 % 200) as f32 - 100.0) * 1e-4)
+                .collect();
             let _ = t.transcribe(&noise, Some("tr"));
         }
         Ok(t)
@@ -98,7 +142,12 @@ impl Transcriber {
     }
 
     /// Kullanıcının özel uyanma sözünü (`wake`) diline uygun Whisper ipucuna yerleştirerek metne çevirir.
-    pub fn transcribe_with_wake(&self, pcm: &[f32], lang: Option<&str>, wake: &str) -> Result<String> {
+    pub fn transcribe_with_wake(
+        &self,
+        pcm: &[f32],
+        lang: Option<&str>,
+        wake: &str,
+    ) -> Result<String> {
         self.transcribe_with_context(pcm, lang, wake, &[])
     }
 
@@ -117,7 +166,10 @@ impl Transcriber {
             let peak = pcm.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
             if (0.015..0.35).contains(&peak) {
                 let gain = (0.55 / peak).min(4.0);
-                norm_buf = pcm.iter().map(|&s| (s * gain).clamp(-0.98, 0.98)).collect::<Vec<f32>>();
+                norm_buf = pcm
+                    .iter()
+                    .map(|&s| (s * gain).clamp(-0.98, 0.98))
+                    .collect::<Vec<f32>>();
                 &norm_buf[..]
             } else {
                 pcm
@@ -146,8 +198,8 @@ impl Transcriber {
         p.set_no_context(true);
         p.set_suppress_blank(true);
         p.set_suppress_nst(true); // [müzik], (alkış), ♪ gibi konuşma dışı simgeler
-        // Sık geçen özel adlar + kullanıcının uyanma sözü + makine/hafıza dinamik sözlüğü:
-        // Whisper kendi dilinde o özel adları ("Herdr", "Claude", "Dock" vb.) doğru yazsın.
+                                  // Sık geçen özel adlar + kullanıcının uyanma sözü + makine/hafıza dinamik sözlüğü:
+                                  // Whisper kendi dilinde o özel adları ("Herdr", "Claude", "Dock" vb.) doğru yazsın.
         let prompt;
         if std::env::var_os("VYRA_NO_PROMPT").is_none() {
             prompt = build_prompt(lang, wake, extra_vocab);
@@ -175,10 +227,17 @@ impl Transcriber {
             // Ortalama kelime güveni: arka plandaki anlaşılmaz sesten uydurulan cümleler düşük çıkar.
             let probs: Vec<f32> = (0..s.n_tokens())
                 .filter_map(|i| s.get_token(i))
-                .filter(|t| t.to_str_lossy().is_ok_and(|x| !x.starts_with("[_") && !x.starts_with("<|")))
+                .filter(|t| {
+                    t.to_str_lossy()
+                        .is_ok_and(|x| !x.starts_with("[_") && !x.starts_with("<|"))
+                })
                 .map(|t| t.token_probability())
                 .collect();
-            let conf = if probs.is_empty() { 0.0 } else { probs.iter().sum::<f32>() / probs.len() as f32 };
+            let conf = if probs.is_empty() {
+                0.0
+            } else {
+                probs.iter().sum::<f32>() / probs.len() as f32
+            };
             if debug {
                 eprintln!("[stt] no_speech={ns:.2} güven={conf:.2} {txt:?}");
             }
@@ -203,7 +262,11 @@ fn threads() -> i32 {
     std::env::var("VYRA_THREADS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()).min(16) as i32)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map_or(4, |n| n.get())
+                .min(16) as i32
+        })
 }
 
 /// Silero VAD (whisper.cpp'nin kendi uygulaması): cümlenin gerçekten insan sesi içerip içermediğini söyler.
@@ -283,9 +346,8 @@ fn dedupe(text: &str) -> String {
     for span in [2usize, 3] {
         let mut i = 0;
         while i + span * 2 <= parts.len() {
-            let same = (0..span).all(|k| {
-                !parts[i + k].1.is_empty() && parts[i + k].1 == parts[i + span + k].1
-            });
+            let same = (0..span)
+                .all(|k| !parts[i + k].1.is_empty() && parts[i + k].1 == parts[i + span + k].1);
             if same {
                 parts.drain(i + span..i + span * 2);
             } else {
@@ -293,7 +355,11 @@ fn dedupe(text: &str) -> String {
             }
         }
     }
-    let s: String = parts.into_iter().map(|(p, _)| p).collect::<Vec<_>>().join(" ");
+    let s: String = parts
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect::<Vec<_>>()
+        .join(" ");
     s.trim_end_matches([',', '，']).to_string()
 }
 
@@ -346,8 +412,21 @@ pub fn is_hallucination_with_context(
         "google", "youtube", "spotify", "discord", "chrome", "whatsapp", "steam", "zen", "browser",
     ];
     const VERBS: &[&str] = &[
-        "aç", "kapat", "yaz", "geç", "kıs", "durdur", "open", "skip", "pause",
-        "überspringen", "leiser", "pausieren", "baisser", "bajar", "pausar",
+        "aç",
+        "kapat",
+        "yaz",
+        "geç",
+        "kıs",
+        "durdur",
+        "open",
+        "skip",
+        "pause",
+        "überspringen",
+        "leiser",
+        "pausieren",
+        "baisser",
+        "bajar",
+        "pausar",
     ];
     let has_verb = words.iter().any(|w| VERBS.contains(w));
     let vocab_hits = words
@@ -355,9 +434,7 @@ pub fn is_hallucination_with_context(
         .filter(|w| BRANDS.contains(w) || extra_words.iter().any(|e| e == **w))
         .count();
     let all_from_prompt = words.iter().all(|w| {
-        PROMPT_WORDS.contains(w)
-            || wake_words.contains(w)
-            || extra_words.iter().any(|e| e == *w)
+        PROMPT_WORDS.contains(w) || wake_words.contains(w) || extra_words.iter().any(|e| e == *w)
     });
     if words.len() >= 3 && all_from_prompt && (vocab_hits >= 3 || (vocab_hits >= 2 && !has_verb)) {
         return true; // ipucunun marka/sözlük listesi yankısı
@@ -396,19 +473,45 @@ pub fn is_hallucination_with_context(
         "tr altyazı",
     ];
     // Çince/Japonca/Korecede iki harf tam bir komut olabilir ("暂停" = duraklat).
-    let min = if t.chars().any(|c| c as u32 >= 0x3040) { 2 } else { 3 };
+    let min = if t.chars().any(|c| c as u32 >= 0x3040) {
+        2
+    } else {
+        3
+    };
     if t.chars().count() < min || JUNK.contains(&t.as_str()) || t.starts_with("altyazı") {
         return true;
     }
     // Whisper'ın altyazı eğitim verisinden ezberlediği, sessizlikte/gürültüde çıkan kalıplar (çok dilli).
     // Yalnız tam kalıplar: "Untertitel einschalten", "打开字幕", "kanala abone ol" gerçek komuttur, atılmamalı.
     const JUNK_PARTS: &[&str] = &[
-        "amaraorg", "amara org", "untertitel im auftrag", "untertitelung des", "субтитры сделал", "субтитры создавал",
-        "редактор субтитров", "продолжение следует", "sous titres réalisés", "soustitres réalisés", "字幕由", "字幕志愿者",
-        "ご視聴ありがとう", "请不吝点赞", "請不吝點贊", "시청해주셔서 감사합니다", "구독과 좋아요", "شكرا للمشاهدة",
-        "ترجمة نانسي قنقر", "gracias por ver el video", "obrigado por assistir", "grazie per la visione",
-        "merci davoir regardé", "danke fürs zuschauen", "dziękuję za uwagę", "thanks for watching",
-        "please subscribe", "спасибо за просмотр",
+        "amaraorg",
+        "amara org",
+        "untertitel im auftrag",
+        "untertitelung des",
+        "субтитры сделал",
+        "субтитры создавал",
+        "редактор субтитров",
+        "продолжение следует",
+        "sous titres réalisés",
+        "soustitres réalisés",
+        "字幕由",
+        "字幕志愿者",
+        "ご視聴ありがとう",
+        "请不吝点赞",
+        "請不吝點贊",
+        "시청해주셔서 감사합니다",
+        "구독과 좋아요",
+        "شكرا للمشاهدة",
+        "ترجمة نانسي قنقر",
+        "gracias por ver el video",
+        "obrigado por assistir",
+        "grazie per la visione",
+        "merci davoir regardé",
+        "danke fürs zuschauen",
+        "dziękuję za uwagę",
+        "thanks for watching",
+        "please subscribe",
+        "спасибо за просмотр",
     ];
     if JUNK_PARTS.iter().any(|p| t.contains(p)) {
         return true;
@@ -417,7 +520,10 @@ pub fn is_hallucination_with_context(
     let flat: Vec<char> = t.chars().filter(|c| c.is_alphabetic()).collect();
     for unit in 1..=3 {
         let run = flat.windows(unit).enumerate().any(|(i, w)| {
-            (1..6).all(|k| flat.get(i + k * unit..i + (k + 1) * unit).is_some_and(|x| x == w))
+            (1..6).all(|k| {
+                flat.get(i + k * unit..i + (k + 1) * unit)
+                    .is_some_and(|x| x == w)
+            })
         });
         if run && flat.len() >= unit * 6 && !flat.iter().all(|c| (*c as u32) >= 0x3040) {
             return true;
@@ -481,39 +587,115 @@ mod tests {
     #[test]
     fn dongu_ve_yanlis_yazi_sistemi_atilir() {
         assert!(is_hallucination("hı hı hı hı hı hı hı", Some("tr")));
-        assert!(is_hallucination("Google, YouTube, Spotify, Discord, Chrome.", Some("tr")), "ipucu yankısı");
-        assert!(!is_hallucination("Spotify.", Some("tr")), "tek marka adı gerçek söz olabilir");
+        assert!(
+            is_hallucination("Google, YouTube, Spotify, Discord, Chrome.", Some("tr")),
+            "ipucu yankısı"
+        );
+        assert!(
+            !is_hallucination("Spotify.", Some("tr")),
+            "tek marka adı gerçek söz olabilir"
+        );
         assert!(is_hallucination("Google YouTube Spotify", Some("tr")));
-        assert!(is_hallucination("Hey Vyra. Google, YouTube, Spotify, Discord, Chrome.", Some("tr")), "ipucu yankısı isimle");
+        assert!(
+            is_hallucination(
+                "Hey Vyra. Google, YouTube, Spotify, Discord, Chrome.",
+                Some("tr")
+            ),
+            "ipucu yankısı isimle"
+        );
         assert!(!is_hallucination("Hey Vyra, saat kaç?", Some("tr")));
-        assert!(!is_hallucination("Hey Vyra, şarkıyı geç.", Some("tr")), "gerçek medya komutu ipucu yankısı sayılmamalı");
-        assert!(!is_hallucination("Hey Vyra, sesi kıs.", Some("tr")), "gerçek ses komutu atılmamalı");
+        assert!(
+            !is_hallucination("Hey Vyra, şarkıyı geç.", Some("tr")),
+            "gerçek medya komutu ipucu yankısı sayılmamalı"
+        );
+        assert!(
+            !is_hallucination("Hey Vyra, sesi kıs.", Some("tr")),
+            "gerçek ses komutu atılmamalı"
+        );
         assert!(!is_hallucination("Hey Vyra, videoyu durdur.", Some("tr")));
-        assert!(!is_hallucination_with_wake("Cano.", Some("tr"), "Cano"), "tek kelimeli özel uyanma sözü");
-        assert!(!is_hallucination_with_wake("Cano, şarkıyı geç.", Some("tr"), "Cano"), "özel uyanma sözü + komut");
-        assert!(!is_hallucination_with_wake("Cano, Spotify aç.", Some("tr"), "Cano"));
-        assert!(!is_hallucination_with_wake("Cano, Zen Browser aç.", Some("tr"), "Cano"), "iki kelimeli uygulama + fiil atılmamalı");
-        assert!(!is_hallucination_with_wake("Cano, sesi kıs.", Some("tr"), "Cano"));
-        let dyn_vocab = vec!["Herdr".to_string(), "Claude".to_string(), "Dock".to_string()];
-        assert!(!is_hallucination_with_context("Cano, Herdr aç.", Some("tr"), "Cano", &dyn_vocab));
-        assert!(!is_hallucination_with_context("Ekrana Claude yazar mısın?", Some("tr"), "Cano", &dyn_vocab));
-        assert!(is_hallucination_with_context("Herdr, Claude, Dock.", Some("tr"), "Cano", &dyn_vocab), "dinamik sözlük yankısı atılır");
-        assert!(is_hallucination("Toh-uh-uh-uh-uh-uh-uh-uh-uh-uh.", Some("fr")), "kelime içi döngü");
+        assert!(
+            !is_hallucination_with_wake("Cano.", Some("tr"), "Cano"),
+            "tek kelimeli özel uyanma sözü"
+        );
+        assert!(
+            !is_hallucination_with_wake("Cano, şarkıyı geç.", Some("tr"), "Cano"),
+            "özel uyanma sözü + komut"
+        );
+        assert!(!is_hallucination_with_wake(
+            "Cano, Spotify aç.",
+            Some("tr"),
+            "Cano"
+        ));
+        assert!(
+            !is_hallucination_with_wake("Cano, Zen Browser aç.", Some("tr"), "Cano"),
+            "iki kelimeli uygulama + fiil atılmamalı"
+        );
+        assert!(!is_hallucination_with_wake(
+            "Cano, sesi kıs.",
+            Some("tr"),
+            "Cano"
+        ));
+        let dyn_vocab = vec![
+            "Herdr".to_string(),
+            "Claude".to_string(),
+            "Dock".to_string(),
+        ];
+        assert!(!is_hallucination_with_context(
+            "Cano, Herdr aç.",
+            Some("tr"),
+            "Cano",
+            &dyn_vocab
+        ));
+        assert!(!is_hallucination_with_context(
+            "Ekrana Claude yazar mısın?",
+            Some("tr"),
+            "Cano",
+            &dyn_vocab
+        ));
+        assert!(
+            is_hallucination_with_context("Herdr, Claude, Dock.", Some("tr"), "Cano", &dyn_vocab),
+            "dinamik sözlük yankısı atılır"
+        );
+        assert!(
+            is_hallucination("Toh-uh-uh-uh-uh-uh-uh-uh-uh-uh.", Some("fr")),
+            "kelime içi döngü"
+        );
         assert!(!is_hallucination("Mississippi nehrini aç", Some("tr")));
-        assert!(is_hallucination("Sous-titres réalisés par la communauté d'Amara.org", Some("fr")));
-        assert!(is_hallucination("Untertitel im Auftrag des ZDF, 2021", Some("de")));
+        assert!(is_hallucination(
+            "Sous-titres réalisés par la communauté d'Amara.org",
+            Some("fr")
+        ));
+        assert!(is_hallucination(
+            "Untertitel im Auftrag des ZDF, 2021",
+            Some("de")
+        ));
         assert!(is_hallucination("Продолжение следует...", Some("ru")));
         assert!(is_hallucination("ご視聴ありがとうございました", Some("ja")));
-        assert!(is_hallucination("Субтитры сделал DimaTorzok", None), "dil otomatikken de");
-        assert!(is_hallucination("Продолжение", Some("ja")), "Japonca seçiliyken Kiril");
+        assert!(
+            is_hallucination("Субтитры сделал DimaTorzok", None),
+            "dil otomatikken de"
+        );
+        assert!(
+            is_hallucination("Продолжение", Some("ja")),
+            "Japonca seçiliyken Kiril"
+        );
         assert!(!is_hallucination("Открой браузер, пожалуйста", Some("ru")));
         assert!(!is_hallucination("YouTubeを開いてください", Some("ja")));
         assert!(!is_hallucination("افتح متصفح كروم من فضلك", Some("ar")));
         assert!(!is_hallucination("Öffne bitte den Browser", Some("de")));
-        assert!(!is_hallucination("Untertitel einschalten", Some("de")), "gerçek komut");
+        assert!(
+            !is_hallucination("Untertitel einschalten", Some("de")),
+            "gerçek komut"
+        );
         assert!(!is_hallucination("打开字幕", Some("zh")));
-        assert!(!is_hallucination("暂停", Some("zh")), "iki harflik Çince komut");
-        assert!(!is_hallucination("YouTube'da bu kanala abone ol", Some("tr")));
+        assert!(
+            !is_hallucination("暂停", Some("zh")),
+            "iki harflik Çince komut"
+        );
+        assert!(!is_hallucination(
+            "YouTube'da bu kanala abone ol",
+            Some("tr")
+        ));
         assert!(!is_hallucination("YouTube'u aç", Some("tr")));
         assert!(is_hallucination("谢谢大家观看", Some("tr")));
         assert!(is_hallucination("Продолжение следует", Some("en")));
@@ -549,8 +731,14 @@ mod tests {
 mod dedupe_tests {
     #[test]
     fn tekrar_teke_iner() {
-        assert_eq!(super::dedupe("Который час.  Который час.  Который час."), "Который час.");
-        assert_eq!(super::dedupe("What time is it?  What time is it?"), "What time is it?");
+        assert_eq!(
+            super::dedupe("Который час.  Который час.  Который час."),
+            "Который час."
+        );
+        assert_eq!(
+            super::dedupe("What time is it?  What time is it?"),
+            "What time is it?"
+        );
         assert_eq!(super::dedupe("Spotify, Spotify, H."), "Spotify, H.");
         assert_eq!(super::dedupe("Aç. Kapat."), "Aç. Kapat.");
         assert_eq!(super::dedupe("打开住我,打开住我,打开住我。"), "打开住我");

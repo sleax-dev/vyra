@@ -99,7 +99,10 @@ pub fn query_matches(name: &str, text: Option<&str>, full: &str, tokens: &[Strin
 }
 
 fn is_popup_toplevel(role: Role) -> bool {
-    matches!(role, Role::Menu | Role::PopupMenu | Role::Window | Role::ComboBox | Role::Dialog | Role::Alert)
+    matches!(
+        role,
+        Role::Menu | Role::PopupMenu | Role::Window | Role::ComboBox | Role::Dialog | Role::Alert
+    )
 }
 
 fn is_input_role(role: Role) -> bool {
@@ -143,7 +146,9 @@ pub fn app_matches(app_name: &str, query: &str) -> bool {
                 )
         })
         .collect();
-    tokens.iter().any(|t| a.contains(t) || (a.len() >= 2 && t.contains(&a)))
+    tokens
+        .iter()
+        .any(|t| a.contains(t) || (a.len() >= 2 && t.contains(&a)))
 }
 
 type Rect = (i32, i32, i32, i32);
@@ -223,7 +228,8 @@ fn adjust_rect(
         rect.0 >= cx - 16 && rect.1 >= cy - 16 && rect.0 < cx + cw + 32 && rect.1 < cy + ch + 32;
     if inside_local && !inside_global {
         (rect.0 + cx, rect.1 + cy, rect.2, rect.3)
-    } else if rect.0 >= cx - 16 && rect.0 < cx + cw + 32 && rect.1 >= -16 && rect.1 < cy && cy >= 24 {
+    } else if rect.0 >= cx - 16 && rect.0 < cx + cw + 32 && rect.1 >= -16 && rect.1 < cy && cy >= 24
+    {
         // Nadir hibrit durum (Qt WebEngine): x zaten monitör x'inde, y istemci-içi 0-tabanlı.
         (rect.0, rect.1 + cy, rect.2, rect.3)
     } else {
@@ -317,7 +323,11 @@ pub async fn snapshot(
     let (mut nodes, mut centers) = (Vec::new(), Centers::new());
     let mut fallback: (Vec<Node>, Centers) = (Vec::new(), Centers::new());
     let mut visited = 0usize;
-    let visit_limit = if query_fold.is_some() { 3500 } else { max_nodes * 8 + 250 };
+    let visit_limit = if query_fold.is_some() {
+        3500
+    } else {
+        max_nodes * 8 + 250
+    };
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
     for a in apps {
         let (Some(bus), path) = (a.name_as_str(), a.path_as_str()) else {
@@ -341,21 +351,15 @@ pub async fn snapshot(
             let Ok(wproxy) = proxy(conn, wb, wp).await else {
                 continue;
             };
-            let (wtitle, wrole, wstate) = tokio::join!(
-                wproxy.name(),
-                wproxy.get_role(),
-                wproxy.get_state()
-            );
+            let (wtitle, wrole, wstate) =
+                tokio::join!(wproxy.name(), wproxy.get_role(), wproxy.get_state());
             let wtitle = wtitle.unwrap_or_default();
             let is_popup = wrole.is_ok_and(is_popup_toplevel)
                 && wstate.as_ref().is_ok_and(|s| s.contains(State::Showing));
             if !app_ok && !want.is_some_and(|w| app_matches(&wtitle, w)) {
                 continue;
             }
-            if want.is_none()
-                && !is_popup
-                && !wstate.is_ok_and(|s| s.contains(State::Active))
-            {
+            if want.is_none() && !is_popup && !wstate.is_ok_and(|s| s.contains(State::Active)) {
                 continue;
             }
             let wrect = get_extents(conn, wb, wp).await;
@@ -383,7 +387,10 @@ pub async fn snapshot(
                 &mut fallback,
             )
             .await;
-            if nodes.len() >= max_nodes || visited >= visit_limit || std::time::Instant::now() >= deadline {
+            if nodes.len() >= max_nodes
+                || visited >= visit_limit
+                || std::time::Instant::now() >= deadline
+            {
                 if query_fold.is_some() && nodes.is_empty() && !fallback.0.is_empty() {
                     return Ok(fallback);
                 }
@@ -457,7 +464,16 @@ fn classify_role(
             && (x + w >= cx + cw - 150 || x <= cx + 120)
             && matches!(
                 fnm.as_str(),
-                "kapat" | "close" | "schliessen" | "fermer" | "cerrar" | "chiudi" | "fechar" | "закрыть" | "閉じる" | "关闭"
+                "kapat"
+                    | "close"
+                    | "schliessen"
+                    | "fermer"
+                    | "cerrar"
+                    | "chiudi"
+                    | "fechar"
+                    | "закрыть"
+                    | "閉じる"
+                    | "关闭"
             )
         {
             return "window-close-button".into();
@@ -465,8 +481,18 @@ fn classify_role(
         if matches!(role, Role::Button | Role::ToggleButton)
             && y < cy + 92
             && [
-                "gizle", "goster", "hide", "show", "toggle", "sidebar", "kenar", "panel",
-                "ausblenden", "masquer", "ocultar", "скрыть",
+                "gizle",
+                "goster",
+                "hide",
+                "show",
+                "toggle",
+                "sidebar",
+                "kenar",
+                "panel",
+                "ausblenden",
+                "masquer",
+                "ocultar",
+                "скрыть",
             ]
             .iter()
             .any(|k| fnm.contains(k))
@@ -684,11 +710,31 @@ mod tests {
     #[test]
     fn iki_dilli_cok_kelimeli_sorgu_eslesir() {
         let toks = query_tokens("Arkadaşlar Friends");
-        assert!(query_matches("Arkadaşlar", None, &fold("Arkadaşlar Friends"), &toks));
-        assert!(query_matches("Friends", None, &fold("Arkadaşlar Friends"), &toks));
-        assert!(!query_matches("Ayarlar", None, &fold("Arkadaşlar Friends"), &toks));
+        assert!(query_matches(
+            "Arkadaşlar",
+            None,
+            &fold("Arkadaşlar Friends"),
+            &toks
+        ));
+        assert!(query_matches(
+            "Friends",
+            None,
+            &fold("Arkadaşlar Friends"),
+            &toks
+        ));
+        assert!(!query_matches(
+            "Ayarlar",
+            None,
+            &fold("Arkadaşlar Friends"),
+            &toks
+        ));
         let toks2 = query_tokens("Direkt Mesajlar");
-        assert!(query_matches("Direkt Mesajlar", None, &fold("Direkt Mesajlar"), &toks2));
+        assert!(query_matches(
+            "Direkt Mesajlar",
+            None,
+            &fold("Direkt Mesajlar"),
+            &toks2
+        ));
     }
 
     #[test]
@@ -734,7 +780,13 @@ mod tests {
         );
         // DM üst araç çubuğundaki "Kullanıcı Profilini Gizle" düğmesi kalıcı panel aç-kapa düğmesidir:
         assert_eq!(
-            classify_role(Role::Button, "Kullanıcı Profilini Gizle", Some((1624, 41, 32, 32)), kwin, false),
+            classify_role(
+                Role::Button,
+                "Kullanıcı Profilini Gizle",
+                Some((1624, 41, 32, 32)),
+                kwin,
+                false
+            ),
             "toolbar-toggle"
         );
         // Kaydırma dışı (y=-560) sohbet satırları görünür alandan elenir:

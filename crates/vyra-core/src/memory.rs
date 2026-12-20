@@ -51,13 +51,26 @@ fn looks_secret(key: &str, value: &str) -> bool {
     let k = key.to_lowercase();
     let v = value.to_lowercase();
     const SECRET_KEYS: &[&str] = &[
-        "password", "passwd", "şifre", "sifre", "parola", "api_key", "apikey",
-        "secret", "private_key", "credit_card", "kredi kart", "cvv", "pin kodu",
+        "password",
+        "passwd",
+        "şifre",
+        "sifre",
+        "parola",
+        "api_key",
+        "apikey",
+        "secret",
+        "private_key",
+        "credit_card",
+        "kredi kart",
+        "cvv",
+        "pin kodu",
     ];
     if SECRET_KEYS.iter().any(|w| k.contains(w)) {
         return true;
     }
-    const PREFIXES: &[&str] = &["sk-", "sk_", "ghp_", "gho_", "glpat-", "xoxb-", "xoxp-", "aiza"];
+    const PREFIXES: &[&str] = &[
+        "sk-", "sk_", "ghp_", "gho_", "glpat-", "xoxb-", "xoxp-", "aiza",
+    ];
     PREFIXES.iter().any(|p| v.contains(p))
 }
 
@@ -297,13 +310,23 @@ impl Memory {
         let fq = query.map(fold).filter(|s| s.len() >= 2);
         let mut out = Vec::new();
         for f in &self.facts {
-            if fq.as_ref().is_none_or(|q| fold(&f.key).contains(q) || fold(&f.value).contains(q) || fold(&f.kind).contains(q)) {
-                out.push(format!("- [{}] {} = {} ({})", f.kind, f.key, f.value, f.updated_at));
+            if fq.as_ref().is_none_or(|q| {
+                fold(&f.key).contains(q) || fold(&f.value).contains(q) || fold(&f.kind).contains(q)
+            }) {
+                out.push(format!(
+                    "- [{}] {} = {} ({})",
+                    f.kind, f.key, f.value, f.updated_at
+                ));
             }
         }
         for p in &self.procedures {
-            if fq.as_ref().is_none_or(|q| fold(&p.app).contains(q) || fold(&p.task).contains(q) || fold(&p.steps).contains(q)) {
-                out.push(format!("- [akış/{}] {}: {} ({})", p.app, p.task, p.steps, p.updated_at));
+            if fq.as_ref().is_none_or(|q| {
+                fold(&p.app).contains(q) || fold(&p.task).contains(q) || fold(&p.steps).contains(q)
+            }) {
+                out.push(format!(
+                    "- [akış/{}] {}: {} ({})",
+                    p.app, p.task, p.steps, p.updated_at
+                ));
             }
         }
         if !self.vocab.is_empty() {
@@ -334,19 +357,36 @@ mod tests {
     #[test]
     fn hafiza_ekle_guncelle_takma_ad_ve_sil() {
         let mut m = Memory::default();
-        assert!(m.remember_fact("alias", "hayvan simgeli uygulama", "Herdr").is_ok());
-        assert!(m.remember_fact("contact", "Furkan", "Discord ve WhatsApp arkadaşı").is_ok());
+        assert!(m
+            .remember_fact("alias", "hayvan simgeli uygulama", "Herdr")
+            .is_ok());
+        assert!(m
+            .remember_fact("contact", "Furkan", "Discord ve WhatsApp arkadaşı")
+            .is_ok());
         // Aynı anahtar güncellenir, çoğalmaz.
-        assert!(m.remember_fact("alias", "hayvan simgeli uygulama", "Herdr").is_ok());
+        assert!(m
+            .remember_fact("alias", "hayvan simgeli uygulama", "Herdr")
+            .is_ok());
         assert_eq!(m.facts.len(), 2);
-        assert_eq!(m.resolve_alias("hayvan simgeli uygulama").as_deref(), Some("Herdr"));
+        assert_eq!(
+            m.resolve_alias("hayvan simgeli uygulama").as_deref(),
+            Some("Herdr")
+        );
         assert!(m.vocab_terms(10).iter().any(|v| v == "Herdr"));
         assert!(m.vocab_terms(10).iter().any(|v| v == "Furkan"));
         // Parola/API anahtarı reddedilir.
         assert!(m.remember_fact("fact", "wifi şifre", "123456").is_err());
-        assert!(m.remember_fact("fact", "openai", "sk-live-secret123").is_err());
+        assert!(m
+            .remember_fact("fact", "openai", "sk-live-secret123")
+            .is_err());
         // Prosedür ve unutma:
-        assert!(m.remember_procedure("Discord", "kişiye mesaj at", "focus_window + ctrl+k + type_text").is_ok());
+        assert!(m
+            .remember_procedure(
+                "Discord",
+                "kişiye mesaj at",
+                "focus_window + ctrl+k + type_text"
+            )
+            .is_ok());
         assert!(m.prompt_summary(1000).contains("Herdr"));
         assert!(m.forget("Furkan") >= 1);
         assert_eq!(m.facts.len(), 1);

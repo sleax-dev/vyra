@@ -57,7 +57,11 @@ pub fn plan_glide(from: (i32, i32), to: (i32, i32), speed_mode: &str) -> (Vec<(i
     } else {
         (dist * 0.028).min(max_arc)
     };
-    let sign = if (dx >= 0.0) == (dy >= 0.0) { -1.0 } else { 1.0 };
+    let sign = if (dx >= 0.0) == (dy >= 0.0) {
+        -1.0
+    } else {
+        1.0
+    };
     let nx = -dy / dist;
     let ny = dx / dist;
     let cx = (from.0 as f64 + to.0 as f64) * 0.5 + nx * arc_mag * sign;
@@ -149,7 +153,10 @@ mod tests {
         let f_dur = f_pts.len() as u64 * f_ms;
         let b_dur = b_pts.len() as u64 * b_ms;
         let d_dur = d_pts.len() as u64 * d_ms;
-        assert!(f_dur < b_dur && b_dur < d_dur, "süre sırası: fast={f_dur}ms < balanced={b_dur}ms < deliberate={d_dur}ms");
+        assert!(
+            f_dur < b_dur && b_dur < d_dur,
+            "süre sırası: fast={f_dur}ms < balanced={b_dur}ms < deliberate={d_dur}ms"
+        );
         assert!(f_dur <= 160, "fast modu şimşek gibi olmalı: {f_dur}ms");
         assert!(d_dur <= 420, "deliberate bile akıcı kalmalı: {d_dur}ms");
     }

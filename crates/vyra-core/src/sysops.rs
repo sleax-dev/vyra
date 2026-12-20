@@ -54,7 +54,9 @@ pub fn power(action: &str, confirmed: bool) -> Result<String, String> {
             }
             #[cfg(windows)]
             {
-                let _ = Command::new("rundll32.exe").args(["user32.dll,LockWorkStation"]).spawn();
+                let _ = Command::new("rundll32.exe")
+                    .args(["user32.dll,LockWorkStation"])
+                    .spawn();
                 Ok("Ekran kilitlendi.".into())
             }
         }
@@ -103,7 +105,13 @@ fn spawn_delayed_power(kind: &str) -> Result<(), String> {
         let args: &[&str] = match kind {
             "poweroff" => &["/s", "/t", "2"],
             "reboot" => &["/r", "/t", "2"],
-            "suspend" => return Command::new("rundll32.exe").args(["powrprof.dll,SetSuspendState", "0,1,0"]).spawn().map(|_| ()).map_err(|e| e.to_string()),
+            "suspend" => {
+                return Command::new("rundll32.exe")
+                    .args(["powrprof.dll,SetSuspendState", "0,1,0"])
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            }
             _ => return Err("geçersiz güç komutu".into()),
         };
         Command::new("shutdown")
@@ -165,7 +173,8 @@ pub fn list_apps(query: Option<&str>) -> String {
                 85
             } else if fn_name.contains(q) || f_id.contains(q) || f_icon.contains(q) {
                 70
-            } else if f_comm.contains(q) || f_gen.contains(q) || f_kw.iter().any(|k| k.contains(q)) {
+            } else if f_comm.contains(q) || f_gen.contains(q) || f_kw.iter().any(|k| k.contains(q))
+            {
                 55
             } else if q.len() >= 4 && fn_name.len() >= 4 {
                 let d = edits(q, &fn_name);
@@ -256,13 +265,27 @@ fn walk_find(
     hits: &mut Vec<String>,
 ) {
     const SKIP: &[&str] = &[
-        ".git", "node_modules", "target", ".cache", ".cargo", ".rustup",
-        ".local", ".mozilla", ".zen", ".config", "venv", ".venv", "__pycache__", "Trash",
+        ".git",
+        "node_modules",
+        "target",
+        ".cache",
+        ".cargo",
+        ".rustup",
+        ".local",
+        ".mozilla",
+        ".zen",
+        ".config",
+        "venv",
+        ".venv",
+        "__pycache__",
+        "Trash",
     ];
     if depth > max_depth || hits.len() >= 25 {
         return;
     }
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in rd.flatten() {
         if hits.len() >= 25 {
             break;
@@ -276,7 +299,8 @@ fn walk_find(
         }
         let path = entry.path();
         let is_dir = path.is_dir();
-        let matched = name.to_lowercase().contains(q_low) || (!fq.is_empty() && fold(&name).contains(fq));
+        let matched =
+            name.to_lowercase().contains(q_low) || (!fq.is_empty() && fold(&name).contains(fq));
         if matched {
             let tag = if is_dir { "[klasör]" } else { "[dosya]" };
             hits.push(format!("{tag} {}", path.display()));
@@ -295,9 +319,17 @@ pub fn system_info() -> String {
     #[cfg(target_os = "linux")]
     {
         if let Ok(up) = std::fs::read_to_string("/proc/uptime") {
-            if let Some(secs) = up.split_whitespace().next().and_then(|s| s.parse::<f64>().ok()) {
+            if let Some(secs) = up
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<f64>().ok())
+            {
                 let mins = (secs / 60.0) as u64;
-                out.push(format!("Çalışma süresi: {} saat {} dk", mins / 60, mins % 60));
+                out.push(format!(
+                    "Çalışma süresi: {} saat {} dk",
+                    mins / 60,
+                    mins % 60
+                ));
             }
         }
         if let Ok(mem) = std::fs::read_to_string("/proc/meminfo") {
@@ -305,9 +337,17 @@ pub fn system_info() -> String {
             let mut avail_kb = 0u64;
             for line in mem.lines() {
                 if let Some(v) = line.strip_prefix("MemTotal:") {
-                    total_kb = v.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    total_kb = v
+                        .split_whitespace()
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
                 } else if let Some(v) = line.strip_prefix("MemAvailable:") {
-                    avail_kb = v.split_whitespace().next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                    avail_kb = v
+                        .split_whitespace()
+                        .next()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(0);
                 }
             }
             if total_kb > 0 {
@@ -316,18 +356,27 @@ pub fn system_info() -> String {
                 out.push(format!("RAM: {used_gb:.1} / {total_gb:.1} GB"));
             }
         }
-        if let Ok(df) = Command::new("df").args(["-h", "--output=avail,size,pcent", "/"]).output() {
+        if let Ok(df) = Command::new("df")
+            .args(["-h", "--output=avail,size,pcent", "/"])
+            .output()
+        {
             if df.status.success() {
                 if let Some(line) = String::from_utf8_lossy(&df.stdout).lines().nth(1) {
                     let cols: Vec<&str> = line.split_whitespace().collect();
                     if cols.len() >= 3 {
-                        out.push(format!("Disk (/): {} boş / {} toplam ({} dolu)", cols[0], cols[1], cols[2]));
+                        out.push(format!(
+                            "Disk (/): {} boş / {} toplam ({} dolu)",
+                            cols[0], cols[1], cols[2]
+                        ));
                     }
                 }
             }
         }
         if let Ok(nv) = Command::new("nvidia-smi")
-            .args(["--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu", "--format=csv,noheader"])
+            .args([
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+                "--format=csv,noheader",
+            ])
             .output()
         {
             if nv.status.success() {
@@ -342,14 +391,20 @@ pub fn system_info() -> String {
     {
         if let Ok(o) = Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
             if let Ok(bytes) = String::from_utf8_lossy(&o.stdout).trim().parse::<u64>() {
-                out.push(format!("RAM: {:.1} GB toplam", bytes as f64 / 1_073_741_824.0));
+                out.push(format!(
+                    "RAM: {:.1} GB toplam",
+                    bytes as f64 / 1_073_741_824.0
+                ));
             }
         }
         if let Ok(df) = Command::new("df").args(["-h", "/"]).output() {
             if let Some(line) = String::from_utf8_lossy(&df.stdout).lines().nth(1) {
                 let cols: Vec<&str> = line.split_whitespace().collect();
                 if cols.len() >= 5 {
-                    out.push(format!("Disk (/): {} boş / {} toplam ({} dolu)", cols[3], cols[1], cols[4]));
+                    out.push(format!(
+                        "Disk (/): {} boş / {} toplam ({} dolu)",
+                        cols[3], cols[1], cols[4]
+                    ));
                 }
             }
         }
@@ -357,7 +412,10 @@ pub fn system_info() -> String {
     #[cfg(windows)]
     {
         let ps = "$os = Get-CimInstance Win32_OperatingSystem; $u = [math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory)/1MB,1); $t = [math]::Round($os.TotalVisibleMemorySize/1MB,1); $d = Get-PSDrive C; $f = [math]::Round($d.Free/1GB,1); Write-Output \"RAM: $u / $t GB`nDisk (C:): $f GB boş\"";
-        if let Ok(o) = Command::new("powershell").args(["-NoProfile", "-Command", ps]).output() {
+        if let Ok(o) = Command::new("powershell")
+            .args(["-NoProfile", "-Command", ps])
+            .output()
+        {
             if o.status.success() {
                 let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
                 if !s.is_empty() {
@@ -376,11 +434,43 @@ pub fn system_info() -> String {
 pub fn is_protected_process(name: &str) -> bool {
     let f = fold(name);
     const PROTECTED: &[&str] = &[
-        "init", "systemd", "kwin", "kwinwayland", "plasmashell", "dbus", "dbusdaemon",
-        "pipewire", "wireplumber", "sddm", "sshd", "login", "ydotoold", "vyra", "vyraapp",
-        "vyramcp", "claude", "bash", "zsh", "fish", "sh", "xwayland", "hyprland", "gnomeshell",
-        "finder", "dock", "windowserver", "systemuiserver", "loginwindow",
-        "explorer", "dwm", "csrss", "lsass", "svchost", "winlogon", "services", "smss",
+        "init",
+        "systemd",
+        "kwin",
+        "kwinwayland",
+        "plasmashell",
+        "dbus",
+        "dbusdaemon",
+        "pipewire",
+        "wireplumber",
+        "sddm",
+        "sshd",
+        "login",
+        "ydotoold",
+        "vyra",
+        "vyraapp",
+        "vyramcp",
+        "claude",
+        "bash",
+        "zsh",
+        "fish",
+        "sh",
+        "xwayland",
+        "hyprland",
+        "gnomeshell",
+        "finder",
+        "dock",
+        "windowserver",
+        "systemuiserver",
+        "loginwindow",
+        "explorer",
+        "dwm",
+        "csrss",
+        "lsass",
+        "svchost",
+        "winlogon",
+        "services",
+        "smss",
     ];
     f.len() < 3 || PROTECTED.iter().any(|p| f == *p || f.contains(p))
 }
@@ -392,7 +482,9 @@ pub fn kill_app(target: &str) -> Result<String, String> {
         return Err("kapatılacak uygulama adı boş".into());
     }
     if is_protected_process(t) {
-        return Err(format!("REDDEDİLDİ: \"{t}\" korumalı sistem/Vyra sürecidir, kapatılamaz."));
+        return Err(format!(
+            "REDDEDİLDİ: \"{t}\" korumalı sistem/Vyra sürecidir, kapatılamaz."
+        ));
     }
     // 1) Önce KWin ile nazik pencere kapatma (veri kaybı olmasın).
     if let Ok(msg) = crate::focus::window_action(t, "close", None) {
@@ -402,7 +494,10 @@ pub fn kill_app(target: &str) -> Result<String, String> {
     #[cfg(target_os = "macos")]
     {
         let script = format!("tell application \"{}\" to quit", t.replace('"', "\\\""));
-        let st = Command::new("osascript").args(["-e", &script]).status().map_err(|e| e.to_string())?;
+        let st = Command::new("osascript")
+            .args(["-e", &script])
+            .status()
+            .map_err(|e| e.to_string())?;
         return if st.success() {
             Ok(format!("\"{t}\" kapatıldı."))
         } else {
@@ -423,7 +518,9 @@ pub fn kill_app(target: &str) -> Result<String, String> {
         if st.success() {
             Ok(format!("\"{t}\" kapatıldı."))
         } else {
-            Err(format!("\"{t}\" adında çalışan kullanıcı uygulaması bulunamadı"))
+            Err(format!(
+                "\"{t}\" adında çalışan kullanıcı uygulaması bulunamadı"
+            ))
         }
     }
     #[cfg(windows)]
@@ -449,7 +546,9 @@ pub fn brightness(percent: u32) -> Result<String, String> {
         let out = Command::new("brightnessctl")
             .args(["set", &format!("{pct}%")])
             .output()
-            .map_err(|_| "brightnessctl kurulu değil (masaüstü monitörlerde DDC gerekir)".to_string())?;
+            .map_err(|_| {
+                "brightnessctl kurulu değil (masaüstü monitörlerde DDC gerekir)".to_string()
+            })?;
         if out.status.success() {
             Ok(format!("Parlaklık %{pct} yapıldı."))
         } else {
