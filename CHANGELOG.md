@@ -5,11 +5,11 @@ All notable changes to **Vyra** are documented in this file.
 ## [Unreleased]
 
 ### Security
-- **No spoken text in the system journal:** the generated `vyra.service` no longer sets `VYRA_LOG=1`. That flag printed every heard sentence, skipped fragment and pre-executed command to stderr, which systemd stores in the user journal, and "Clear history" does not remove it. Diagnostics are still available on demand (`VYRA_LOG=1 vyra-app`). Existing installs keep their old unit until autostart is switched off and on again in Settings (or the `Environment=VYRA_LOG=1` line is deleted by hand).
+- **No spoken text in the system journal:** the generated `vyra.service` no longer sets `VYRA_LOG=1`. That flag printed every heard sentence, skipped fragment and pre-executed command to stderr, which systemd stores in the user journal, and "Clear history" does not remove it. Diagnostics are still available on demand (`VYRA_LOG=1 vyra-app`). Existing installs keep their old unit: delete the `Environment=VYRA_LOG=1` line from `~/.config/systemd/user/vyra.service`, then `systemctl --user daemon-reload` and restart the service. (Toggling autostart in Settings also works but rewrites the whole unit.)
 - **Data directory is `0700`:** `~/.local/share/vyra` (window titles in `windows.json`, focus and cursor state) was world-readable on systems where the home directory is not private.
 
 ### Added
-- MCP tool annotations: the seven side-effect-free tools (`monitors`, `windows`, `snapshot`, `screenshot`, `projects`, `listen`, `wait`) are marked `readOnlyHint`, so clients can treat them differently from input tools. Checked by `scripts/smoke_mcp.py`.
+- MCP tool annotations: the five side-effect-free tools (`monitors`, `windows`, `snapshot`, `screenshot`, `projects`) are marked `readOnlyHint`, so clients can treat them differently from input tools. Checked by `scripts/smoke_mcp.py`.
 
 ### Fixed
 - Docs said Rust 1.80+ for source builds; the real minimum is 1.94.

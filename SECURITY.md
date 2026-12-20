@@ -22,4 +22,4 @@ If you discover a security vulnerability, please **do not** open a public issue.
 
 ## Official distribution and privacy
 
-Official binaries and `SHA256SUMS` are published only from this repository's GitHub Releases; verify downloads against `SHA256SUMS` before running them. Vyra collects no analytics, telemetry or crash reports. Text (and, when you ask, screenshots) leave your computer only toward the AI client you chose; audio never leaves it.
+Official binaries and `SHA256SUMS` are published only from this repository's GitHub Releases; verify downloads against `SHA256SUMS` before running them. Vyra collects no analytics, telemetry or crash reports. Text, and screenshots whenever the AI decides to take one, leave your computer only toward the AI client you chose; audio never leaves it.

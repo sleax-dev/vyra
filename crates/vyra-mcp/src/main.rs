@@ -998,8 +998,7 @@ impl Vyra {
     }
 
     #[tool(
-        description = "Kullanıcının sesle söylediği metni bekler. Metin varsa hemen, yoksa süre dolana kadar bekleyip döner. 'sessizlik' dönerse tekrar çağır.",
-        annotations(read_only_hint = true)
+        description = "Kullanıcının sesle söylediği metni bekler. Metin varsa hemen, yoksa süre dolana kadar bekleyip döner. 'sessizlik' dönerse tekrar çağır."
     )]
     async fn listen(
         &self,
@@ -1391,10 +1390,7 @@ impl Vyra {
         )
     }
 
-    #[tool(
-        description = "Short sleep (max 3000 ms).",
-        annotations(read_only_hint = true)
-    )]
+    #[tool(description = "Short sleep (max 3000 ms).")]
     async fn wait(&self, Parameters(a): Parameters<WaitArgs>) -> Result<CallToolResult, McpError> {
         tokio::time::sleep(Duration::from_millis(a.ms.min(3_000))).await;
         Ok(text("tamam"))

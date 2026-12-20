@@ -24,7 +24,8 @@ EXPECTED = ["monitors", "windows", "focus_window", "window_action", "clipboard",
 ok(names == sorted(EXPECTED), f"araçlar: {names}")
 # Salt-okunur ipucu yalnız gerçekten yan etkisiz araçlarda olmalı (istemciler buna göre onay isteyebilir).
 by = {t["name"]: t for t in call("tools/list")["result"]["tools"]}
-RO = {"monitors", "windows", "snapshot", "screenshot", "projects", "listen", "wait"}
+# wait ve listen bilerek yok: wait ekranın oturmasını beklemek içindir (istemci salt-okunurları paralel çalıştırabilir), listen söz kutusunu boşaltır.
+RO = {"monitors", "windows", "snapshot", "screenshot", "projects"}
 ro = {n for n, t in by.items() if (t.get("annotations") or {}).get("readOnlyHint") is True}
 ok(ro == RO, f"readOnlyHint yalnız salt-okunur araçlarda: {sorted(ro)}")
 

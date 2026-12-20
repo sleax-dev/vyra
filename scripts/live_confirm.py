@@ -2,12 +2,17 @@
 """Canlı onay-kartı testi (fareyi oynatır, ekrana dokunur!). KENDİ örneğinizi şöyle başlatın:
   PATH="$PWD/scripts/fakebin:$PATH" VYRA_SHOW_IN_CAPTURE=1 ~/.local/share/vyra/bin/vyra-app
 (scripts/fakebin/systemctl: çağrıyı bir günlüğe yazan sahte betik; gerçek kapatma ASLA tetiklenmez).
-Kart DP-2 üstünde, Onayla ~(2208,49), Reddet ~(2154,49) varsayılır (1920x1080 @ 1080,0 monitör); farklıysa ayarlayın.
+Düğme konumları pill penceresinin gerçek yerinden hesaplanır (windows.json): Onayla = (x+397, y+24), Reddet = (x+344, y+24).
 Sınanan: hareket + sentetik tıklama ONAYLAMAZ; Reddet çalışır; model onay veremez ve girişler kapalıdır."""
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(__file__))
 BIN = os.path.expanduser("~/.local/share/vyra/bin/vyra-mcp")
-ONAYLA, REDDET = (2208, 49), (2154, 49)
+def pill_buttons():
+    """(Onayla, Reddet) ekran koordinatları; pill hangi monitörde olursa olsun."""
+    d = json.load(open(os.path.expanduser("~/.local/share/vyra/windows.json")))
+    ws = d if isinstance(d, list) else d.get("windows", d)
+    w = next(w for w in ws if w.get("class") == "vyra-app" and w.get("w", 0) < 600)
+    return (w["x"] + 397, w["y"] + 24), (w["x"] + 344, w["y"] + 24)
 os.environ["YDOTOOL_SOCKET"] = f"/run/user/{os.getuid()}/.ydotool_socket"
 PEND = os.path.expanduser("~/.local/share/vyra/confirm/pending.txt")
 FAKE_LOG = "/tmp/vyra-fake-systemctl.log"
@@ -32,7 +37,8 @@ if os.path.exists(PEND): os.remove(PEND); time.sleep(1.2)
 if os.path.exists(FAKE_LOG): os.remove(FAKE_LOG)
 fake_calls = lambda: open(FAKE_LOG).read() if os.path.exists(FAKE_LOG) else ""
 
-def scenario(name, target, expect_pending_after):
+def scenario(name, which, expect_pending_after):
+    target = pill_buttons()[which]
     e, t = tool("hover", x=target[0], y=target[1]); ok(not e, f"{name}: imleç hedefe yerleşti")
     time.sleep(0.5)
     e, t = tool("system", action="shutdown", confirmed=True)
@@ -46,9 +52,9 @@ def scenario(name, target, expect_pending_after):
     ok(os.path.exists(PEND) == expect_pending_after, f"{name}: bekleyen istek {'durur' if expect_pending_after else 'kalktı'}")
     ok(fake_calls() == "", f"{name}: sahte systemctl çağrılmadı (kapatma tetiklenmedi)")
 
-scenario("ONAYLA (sentetik)", ONAYLA, True)   # reddedilmeli: istek yerinde kalır
+scenario("ONAYLA (sentetik)", 0, True)   # reddedilmeli: istek yerinde kalır
 if os.path.exists(PEND): os.remove(PEND); time.sleep(1.2)
-scenario("REDDET", REDDET, False)             # reddet çalışır: istek kalkar
+scenario("REDDET", 1, False)             # reddet çalışır: istek kalkar
 e, t = tool("open", target="vyra-smoke-yok")
 ok("onay kartı" not in t, "karar sonrası giriş araçları yeniden açıldı")
 p.stdin.close()
