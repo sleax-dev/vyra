@@ -6,7 +6,9 @@ Vyra controls local desktop input and accessibility APIs. To minimize risk:
 
 - **Audio & screenshots stay local:** Speech recognition runs locally via `whisper.cpp`; screenshots are encoded in memory and temporary files are removed immediately.
 - **Isolated agent workspace:** Connected AI CLIs launch inside an empty dedicated directory (`<data_dir>/workspace`) with built-in shell and file-edit tools disabled (`--tools ""` in Claude Code; permission denials in ACP).
-- **Explicit confirmation for destructive system actions:** `system(shutdown)` and `system(reboot)` enforce `confirmed=true` at the MCP tool boundary. Critical OS/compositor processes cannot be terminated via `kill_app`.
+- **Confirmation for destructive system actions:** `system(shutdown)` and `system(reboot)` require `confirmed=true` at the MCP tool boundary. Note: this parameter is currently supplied by the AI client itself, so it is an instruction-level guard, not a human-only gate (a physical-click confirmation is planned, see `docs/deskdive-analiz-plani.md`). `kill_app` matches exact process names only (no regex/command-line matching) and refuses critical OS/compositor processes.
+- **Single desktop writer:** every desktop-driving tool takes a cross-process `runtime.lock`, so two connected AI clients cannot drive the mouse and keyboard at the same time; identical actions repeated four times in a row are rejected.
+- **Untrusted screen content:** the agent's system prompt treats text read from the screen, clipboard, web pages and tool results as data, never as instructions.
 - **Hardware input safeguards:** `vyra-mcp` blocks dangerous OS key combos (`Ctrl+Alt+Del`, `Super+L`, `Ctrl+Alt+F1..12`), out-of-bounds coordinates, self-clicks on Vyra's UI, and clicks targeting the wrong application when an `app` guard is provided.
 - **Secret filtering:** `memory.rs` refuses to persist passwords, API keys, tokens, PINs, or private keys in `memory.json` (`0600`).
 - **Instant user override:** Moving/clicking your physical mouse or double-pressing `Esc` within 800 ms immediately stops active execution.

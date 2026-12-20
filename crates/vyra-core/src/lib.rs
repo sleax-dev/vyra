@@ -6,6 +6,7 @@ pub mod clock;
 pub mod cursor_fx;
 pub mod desktop;
 pub mod focus;
+pub mod guard;
 pub mod history;
 pub mod ipc;
 pub mod langs;

@@ -189,6 +189,45 @@ impl Bridge {
     }
 }
 
+/// Aracın tür (`kind`) bildirimi bunlardan biriyse ekranı kullanan bir ses komutu yapamaz:
+/// dosya düzenleme, silme, taşıma ve kabuk komutu otomatik reddedilir.
+const RISKY_KINDS: &[&str] = &["edit", "delete", "move", "execute"];
+
+/// Ajanın izin isteğine verilecek yanıt. Yalnız **tek seferlik** seçenekler (`allow_once` /
+/// `reject_once`) kullanılır: `allow_always` gibi kalıcı seçenekler asla seçilmez. Seçenek kimlikleri
+/// boş ya da yinelenen, ya da aranan tür birden çok ya da hiç yoksa belirsizdir ve istek iptal edilir.
+/// Not: `kind` ajanın kendi beyanıdır; `edit/delete/move/execute` dışındaki türler (örn. `other`,
+/// Vyra'nın kendi MCP araçları) tek seferlik izin alır.
+fn permission_outcome(params: &Value) -> Value {
+    let cancelled = || json!({"outcome": "cancelled"});
+    let Some(options) = params["options"].as_array() else {
+        return cancelled();
+    };
+    let mut ids = std::collections::HashSet::new();
+    let (mut allow, mut reject) = (Vec::new(), Vec::new());
+    for option in options {
+        let Some(id) = option["optionId"].as_str().filter(|i| !i.trim().is_empty()) else {
+            return cancelled();
+        };
+        if !ids.insert(id) {
+            return cancelled();
+        }
+        match option["kind"].as_str() {
+            Some("allow_once") => allow.push(id),
+            Some("reject_once") => reject.push(id),
+            _ => {}
+        }
+    }
+    let risky = params["toolCall"]["kind"]
+        .as_str()
+        .is_some_and(|k| RISKY_KINDS.contains(&k));
+    let pick = if risky { reject } else { allow };
+    match pick.as_slice() {
+        [id] => json!({"outcome": "selected", "optionId": id}),
+        _ => cancelled(),
+    }
+}
+
 fn route(
     msg: Value,
     pending: &Pending,
@@ -198,25 +237,7 @@ fn route(
     match (msg.get("method").and_then(Value::as_str), msg.get("id")) {
         // ajandan istek
         (Some("session/request_permission"), Some(id)) => {
-            // Vyra'nın kendi araçlarına izin ver: "allow" türlü ilk seçenek.
-            let opts = msg["params"]["options"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            // Ekranı kullanan bir ses komutu dosya düzenleyemez, silemez, kabuk komutu çalıştıramaz.
-            let risky = matches!(
-                msg["params"]["toolCall"]["kind"].as_str(),
-                Some("edit" | "delete" | "move" | "execute")
-            );
-            let want = if risky { "reject" } else { "allow" };
-            let pick = opts
-                .iter()
-                .find(|o| o["kind"].as_str().is_some_and(|k| k.starts_with(want)))
-                .and_then(|o| o["optionId"].as_str().map(String::from));
-            let outcome = match pick {
-                Some(id) => json!({"outcome": "selected", "optionId": id}),
-                None => json!({"outcome": "cancelled"}),
-            };
+            let outcome = permission_outcome(&msg["params"]);
             let _ = out.send(
                 json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}).to_string(),
             );
@@ -319,6 +340,69 @@ for line in sys.stdin:
         send({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"secim="+m["result"]["outcome"]["optionId"]+" soz="+pend[1]}}}})
         send({"jsonrpc":"2.0","id":pend[0],"result":{"stopReason":"end_turn"}})
 "#;
+
+    fn opts(list: &[(&str, &str)]) -> Vec<Value> {
+        list.iter()
+            .map(|(id, kind)| json!({"optionId": id, "kind": kind}))
+            .collect()
+    }
+
+    fn pick(kind: &str, list: &[(&str, &str)]) -> Value {
+        permission_outcome(&json!({"toolCall": {"kind": kind}, "options": opts(list)}))
+    }
+
+    #[test]
+    fn izin_yalniz_tek_seferlik_secenegi_secer() {
+        let selected = |id: &str| json!({"outcome": "selected", "optionId": id});
+        // allow_always önce listelense bile kalıcı izin verilmez.
+        assert_eq!(
+            pick(
+                "other",
+                &[("always", "allow_always"), ("once", "allow_once")]
+            ),
+            selected("once")
+        );
+        assert_eq!(
+            pick("other", &[("r", "reject_once"), ("a", "allow_once")]),
+            selected("a")
+        );
+        // riskli türlerde reject_once seçilir, reject_always seçilmez.
+        for kind in ["edit", "delete", "move", "execute"] {
+            assert_eq!(
+                pick(
+                    kind,
+                    &[
+                        ("na", "reject_always"),
+                        ("a", "allow_once"),
+                        ("r", "reject_once")
+                    ]
+                ),
+                selected("r"),
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn izin_belirsizse_iptal_eder() {
+        let cancelled = json!({"outcome": "cancelled"});
+        // yalnız kalıcı izin sunan ajan: izin verilmez
+        assert_eq!(pick("other", &[("a", "allow_always")]), cancelled);
+        // birden çok allow_once, yinelenen kimlik, boş kimlik, seçeneksiz
+        assert_eq!(
+            pick("other", &[("a", "allow_once"), ("b", "allow_once")]),
+            cancelled
+        );
+        assert_eq!(
+            pick("other", &[("a", "allow_once"), ("a", "reject_once")]),
+            cancelled
+        );
+        assert_eq!(pick("other", &[("", "allow_once")]), cancelled);
+        assert_eq!(pick("other", &[]), cancelled);
+        assert_eq!(permission_outcome(&json!({})), cancelled);
+        // riskli tür ama reject_once yok
+        assert_eq!(pick("execute", &[("a", "allow_once")]), cancelled);
+    }
 
     async fn start() -> (Bridge, mpsc::UnboundedReceiver<Update>) {
         let mcp = McpServer {

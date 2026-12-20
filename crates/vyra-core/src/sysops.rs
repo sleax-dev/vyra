@@ -431,6 +431,8 @@ pub fn system_info() -> String {
 }
 
 /// Sistem kritik süreçlerinin yanlışlıkla kapatılmasını önleyen koruma listesi.
+/// Kısa adlar (≤4 harf) yalnız tam eşleşmede, uzun adlar önek eşleşmesinde korunur
+/// (`systemd-logind`, `kwin_wayland`); böylece `flameshot` gibi zararsız adlar yanlışlıkla engellenmez.
 pub fn is_protected_process(name: &str) -> bool {
     let f = fold(name);
     const PROTECTED: &[&str] = &[
@@ -439,10 +441,13 @@ pub fn is_protected_process(name: &str) -> bool {
         "kwin",
         "kwinwayland",
         "plasmashell",
+        "ksmserver",
+        "kglobalaccel",
         "dbus",
         "dbusdaemon",
         "pipewire",
         "wireplumber",
+        "networkmanager",
         "sddm",
         "sshd",
         "login",
@@ -472,8 +477,117 @@ pub fn is_protected_process(name: &str) -> bool {
         "services",
         "smss",
     ];
-    f.len() < 3 || PROTECTED.iter().any(|p| f == *p || f.contains(p))
+    f.len() < 3
+        || PROTECTED
+            .iter()
+            .any(|p| f == *p || (p.len() > 4 && f.starts_with(p)))
 }
+
+/// Çalışan bir sürecin kapatma kararı için gereken bilgisi.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcInfo {
+    pub pid: u32,
+    /// Çekirdeğin bildirdiği kısa ad (`/proc/<pid>/comm`, en çok 15 karakter).
+    pub comm: String,
+    /// Çalıştırılabilir dosyanın adı (`/proc/<pid>/exe`); okunamazsa boş.
+    pub exe: String,
+}
+
+/// `target` ile **tam adı** eşleşen süreçleri seçer. `pkill -f` gibi komut satırı/regex eşlemesi yok:
+/// `cla.de` ya da `-9` hiçbir şeyi eşleştirmez. Korumayı hedefin kendisine değil, gerçekten eşleşen
+/// süreç adlarına uygular; eşleşenlerden biri korumalıysa hiçbiri kapatılmaz. `own` kendi
+/// süreç/üst süreç numaralarıdır, asla seçilmez.
+pub fn select_kill_targets(
+    procs: &[ProcInfo],
+    target: &str,
+    own: &[u32],
+) -> Result<Vec<u32>, String> {
+    let t = fold(target);
+    if t.len() < 3 || is_protected_process(target) {
+        return Err(format!(
+            "REDDEDİLDİ: \"{}\" korumalı sistem/Vyra sürecidir ya da ad çok kısa.",
+            target.trim()
+        ));
+    }
+    let matched: Vec<&ProcInfo> = procs
+        .iter()
+        .filter(|p| !own.contains(&p.pid))
+        .filter(|p| {
+            let comm = fold(&p.comm);
+            comm == t
+                || fold(&p.exe) == t
+                // çekirdek adı 15 karakterde kesilir (`chromium-browse`)
+                || (p.comm.chars().count() >= 15 && !comm.is_empty() && t.starts_with(&comm))
+        })
+        .collect();
+    if matched.is_empty() {
+        return Err(format!(
+            "\"{}\" adında çalışan kullanıcı uygulaması bulunamadı",
+            target.trim()
+        ));
+    }
+    if let Some(p) = matched
+        .iter()
+        .find(|p| is_protected_process(&p.comm) || is_protected_process(&p.exe))
+    {
+        return Err(format!(
+            "REDDEDİLDİ: eşleşen \"{}\" korumalı bir süreçtir.",
+            p.comm
+        ));
+    }
+    Ok(matched.iter().map(|p| p.pid).collect())
+}
+
+/// Kullanıcının kendi süreçleri (`/proc`, yalnız Linux).
+#[cfg(target_os = "linux")]
+fn list_user_processes() -> Vec<ProcInfo> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(me) = std::fs::metadata("/proc/self").map(|m| m.uid()) else {
+        return Vec::new();
+    };
+    let Ok(dir) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    dir.filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+            let path = e.path();
+            if std::fs::metadata(&path).ok()?.uid() != me {
+                return None;
+            }
+            let comm = std::fs::read_to_string(path.join("comm"))
+                .ok()?
+                .trim()
+                .to_string();
+            let exe = std::fs::read_link(path.join("exe"))
+                .ok()
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_default();
+            Some(ProcInfo { pid, comm, exe })
+        })
+        .collect()
+}
+
+/// macOS: uygulama adı betiğe **gömülmez**, `argv` ile geçer (kaçış/enjeksiyon yok).
+pub fn macos_quit_args(app: &str) -> Vec<String> {
+    [
+        "-e",
+        "on run argv",
+        "-e",
+        "tell application (item 1 of argv) to quit",
+        "-e",
+        "end run",
+        "--",
+        app,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Windows: hedef betiğe **gömülmez**, `VYRA_TARGET` ortam değişkeniyle geçer ve tam ad eşleşir
+/// (`-like` joker karakteri yok).
+pub const WINDOWS_KILL_SCRIPT: &str =
+    "Get-Process | Where-Object { $_.ProcessName -eq $env:VYRA_TARGET } | Stop-Process";
 
 /// Bir kullanıcı uygulamasını güvenli biçimde kapatır (önce nazikçe pencere kapatma, olmazsa süreç sonlandırma).
 pub fn kill_app(target: &str) -> Result<String, String> {
@@ -493,9 +607,8 @@ pub fn kill_app(target: &str) -> Result<String, String> {
     // 2) Pencere bulunamadıysa kullanıcının kendi sürecine SIGTERM gönder.
     #[cfg(target_os = "macos")]
     {
-        let script = format!("tell application \"{}\" to quit", t.replace('"', "\\\""));
         let st = Command::new("osascript")
-            .args(["-e", &script])
+            .args(macos_quit_args(t))
             .status()
             .map_err(|e| e.to_string())?;
         return if st.success() {
@@ -504,30 +617,26 @@ pub fn kill_app(target: &str) -> Result<String, String> {
             Err(format!("\"{t}\" kapatılamadı"))
         };
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(target_os = "linux")]
     {
-        let user = std::env::var("USER").unwrap_or_default();
-        let mut cmd = Command::new("pkill");
-        if !user.is_empty() {
-            cmd.args(["-u", &user]);
-        }
-        let st = cmd
-            .args(["-i", "-f", t])
+        let own = [std::process::id(), std::os::unix::process::parent_id()];
+        let pids = select_kill_targets(&list_user_processes(), t, &own)?;
+        let st = Command::new("kill")
+            .args(["-TERM", "--"])
+            .args(pids.iter().map(u32::to_string))
             .status()
-            .map_err(|e| format!("pkill çalıştırılamadı: {e}"))?;
+            .map_err(|e| format!("kill çalıştırılamadı: {e}"))?;
         if st.success() {
             Ok(format!("\"{t}\" kapatıldı."))
         } else {
-            Err(format!(
-                "\"{t}\" adında çalışan kullanıcı uygulaması bulunamadı"
-            ))
+            Err(format!("\"{t}\" kapatılamadı"))
         }
     }
     #[cfg(windows)]
     {
-        let esc = t.replace('\'', "''");
         let st = Command::new("powershell")
-            .args(["-NoProfile", "-Command", &format!("Get-Process | Where-Object {{ $_.ProcessName -like '*{esc}*' }} | Stop-Process")])
+            .args(["-NoProfile", "-Command", WINDOWS_KILL_SCRIPT])
+            .env("VYRA_TARGET", t)
             .status()
             .map_err(|e| e.to_string())?;
         if st.success() {
@@ -565,6 +674,75 @@ pub fn brightness(percent: u32) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn proc(pid: u32, comm: &str, exe: &str) -> ProcInfo {
+        ProcInfo {
+            pid,
+            comm: comm.into(),
+            exe: exe.into(),
+        }
+    }
+
+    #[test]
+    fn kill_yalniz_tam_ad_eslesir_regex_ve_secenek_yok() {
+        let procs = [
+            proc(10, "spotify", "spotify"),
+            proc(11, "claude", "claude"),
+            proc(12, "vyra-app", "vyra-app"),
+            proc(13, "Discord", "Discord"),
+            proc(14, "flameshot", "flameshot"),
+            proc(15, "chromium-browse", "chromium"),
+        ];
+        // `cla.de` ve `vy.a` regex olarak claude/vyra'yı vururdu: artık hiçbir şey eşleşmez.
+        for t in [
+            "cla.de", "vy.a", ".*.*abc", "[a-z]{3}", "-9", "-u root", "spot",
+        ] {
+            assert!(select_kill_targets(&procs, t, &[]).is_err(), "{t}");
+        }
+        assert_eq!(select_kill_targets(&procs, "Spotify", &[]), Ok(vec![10]));
+        assert_eq!(select_kill_targets(&procs, "discord", &[]), Ok(vec![13]));
+        // `sh` içeren zararsız adlar artık yanlışlıkla engellenmez
+        assert_eq!(select_kill_targets(&procs, "flameshot", &[]), Ok(vec![14]));
+        // 15 karakterde kesilmiş çekirdek adı
+        assert_eq!(
+            select_kill_targets(&procs, "chromium-browser", &[]),
+            Ok(vec![15])
+        );
+        // korumalı süreçler ve kendi süreçlerimiz
+        assert!(select_kill_targets(&procs, "claude", &[]).is_err());
+        assert!(select_kill_targets(&procs, "vyra-app", &[]).is_err());
+        assert!(select_kill_targets(&procs, "spotify", &[10]).is_err());
+    }
+
+    #[test]
+    fn kill_eslesen_surec_korumaliysa_hicbiri_kapanmaz() {
+        // exe adı korumalı (örn. bir betik `bash`'e yönlenmiş), comm zararsız görünüyor
+        let procs = [
+            proc(20, "myscript", "bash"),
+            proc(21, "myscript", "myscript"),
+        ];
+        assert!(select_kill_targets(&procs, "myscript", &[]).is_err());
+    }
+
+    #[test]
+    fn korumali_liste_oneke_gore_calisir() {
+        assert!(is_protected_process("systemd-logind"));
+        assert!(is_protected_process("kwin_wayland"));
+        assert!(is_protected_process("sh"));
+        assert!(!is_protected_process("flameshot"));
+        assert!(!is_protected_process("docker")); // `dock` kısa ad: yalnız tam eşleşme
+    }
+
+    #[test]
+    fn betiklere_kullanici_metni_gomulmez() {
+        let evil = "x\" to quit\ndo shell script \"rm -rf ~\" --";
+        let args = macos_quit_args(evil);
+        // kullanıcı metni yalnız son argüman; betik gövdesi (-e parçaları) sabit
+        assert_eq!(args.last().map(String::as_str), Some(evil));
+        let body: String = args[..args.len() - 2].join(" ");
+        assert!(!body.contains("rm -rf") && !body.contains(evil));
+        assert!(!WINDOWS_KILL_SCRIPT.contains('\'') && !WINDOWS_KILL_SCRIPT.contains("-like"));
+    }
 
     #[test]
     fn guc_onay_kapisi_ve_korumali_surecler() {

@@ -13,8 +13,8 @@ Vyra is designed around strict **local-first privacy** and **least-privilege saf
 ## Safety Gates
 
 - **Everyday actions** (opening apps, media controls, window management, typing requested messages) run without annoying confirmation prompts.
-- **Critical / destructive system actions** (`shutdown`, `reboot`, admin/`sudo`, passwords, payments, permanent deletion) require explicit user confirmation (`system` enforces `confirmed=true` at the tool level for `shutdown`/`reboot`).
-- **Protected processes:** `system(kill_app)` refuses to terminate critical OS/compositor processes (`systemd`, `kwin`, `pipewire`, `explorer.exe`, `WindowServer`, etc.) or Vyra itself.
+- **Critical / destructive system actions** (`shutdown`, `reboot`, admin/`sudo`, passwords, payments, permanent deletion) require explicit user confirmation (`system` requires `confirmed=true` for `shutdown`/`reboot`; today the AI client sends that flag itself, a physical-click gate is planned).
+- **Protected processes:** `system(kill_app)` matches exact process names only and refuses to terminate critical OS/compositor processes (`systemd`, `kwin`, `pipewire`, `explorer.exe`, `WindowServer`, etc.) or Vyra itself.
 - **Hardware input guards:** `vyra-mcp` blocks dangerous system shortcuts (`Ctrl+Alt+Del`, `Super+L`, `Ctrl+Alt+F1..12`), dead-zone coordinates, self-clicks on Vyra's pill, and mismatched-app clicks/typing.
 - **Emergency stop anytime:** Touch your physical mouse while Vyra is acting, press `Esc` twice within 800 ms, press `Ctrl+Shift+Esc` (KDE), or click **Stop** on the pill.
 

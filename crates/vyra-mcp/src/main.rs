@@ -211,6 +211,8 @@ struct Vyra {
     seen: Arc<std::sync::Mutex<Option<String>>>,
     /// Paralel gelen ekran araçlarını sıraya sokar (click + key + screenshot aynı anda yarışırsa odak bozulmasın).
     action_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Aynı eylemin art arda tekrarını (flailing) keser; yalnız click/type_text/open/pencere araçları kullanır.
+    repeat: Arc<std::sync::Mutex<vyra_core::guard::RepeatGuard>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -534,6 +536,29 @@ fn clipboard_read() -> Result<String, String> {
     }
 }
 
+/// Masaüstünü süren bir aracın elinde tuttuğu iki kilit: süreç içi sıra (`action_lock`) ve süreçler
+/// arası tek yazıcı (`runtime.lock`). Araç bitince ikisi de bırakılır.
+struct Acting {
+    _order: tokio::sync::OwnedMutexGuard<()>,
+    _claim: Option<vyra_core::guard::DesktopClaim>,
+}
+
+/// Başka bir Vyra istemcisi masaüstünü sürüyorsa en çok bu kadar bekler.
+const CLAIM_WAIT: Duration = Duration::from_secs(8);
+
+/// Aynı eylem art arda tekrarlandığında modele dönen mesaj.
+const REPEAT_MSG: &str = "TEKRAR ENGELLENDİ: aynı eylem art arda 4 kez denendi ve sonuç vermedi. Aynı şeyi bir daha deneme; önce `snapshot`/`screenshot` ile durumu yeniden oku, farklı bir hedef ya da yöntem seç; çözemezsen kullanıcıya söyle.";
+
+/// `let _g = act!(self);`: kilitleri alır, alamazsa araçtan hata sonucu döner.
+macro_rules! act {
+    ($s:expr) => {
+        match $s.act().await {
+            Ok(g) => g,
+            Err(e) => return Ok(fail(e)),
+        }
+    };
+}
+
 #[tool_router]
 impl Vyra {
     fn new(
@@ -547,8 +572,48 @@ impl Vyra {
             body,
             seen: Default::default(),
             action_lock: Arc::new(tokio::sync::Mutex::new(())),
+            repeat: Default::default(),
             tool_router: Self::tool_router(),
         }
+    }
+
+    /// Süreç içi sırayı ve süreçler arası tek yazıcı kilidini alır. Kilit dosyası açılamazsa
+    /// (yazılamaz dizin) eylemler engellenmez, yalnız süreç içi sıra uygulanır.
+    async fn act(&self) -> Result<Acting, String> {
+        let order = self.action_lock.clone().lock_owned().await;
+        let dir = vyra_core::ipc::data_dir();
+        let deadline = tokio::time::Instant::now() + CLAIM_WAIT;
+        loop {
+            match vyra_core::guard::DesktopClaim::try_acquire(&dir) {
+                Ok(claim) => {
+                    return Ok(Acting {
+                        _order: order,
+                        _claim: Some(claim),
+                    })
+                }
+                Err(vyra_core::guard::ClaimError::Busy(_)) => {
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err("Başka bir Vyra istemcisi şu anda masaüstünü kullanıyor; biraz sonra tekrar dene.".into());
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Err(vyra_core::guard::ClaimError::Io(path, e)) => {
+                    eprintln!("[vyra] {} kilidi açılamadı: {e}", path.display());
+                    return Ok(Acting {
+                        _order: order,
+                        _claim: None,
+                    });
+                }
+            }
+        }
+    }
+
+    /// `true` ise aynı eylem art arda çok kez denendi; araç eylemi yapmadan `REPEAT_MSG` dönmeli.
+    fn repeated(&self, key: String) -> bool {
+        self.repeat
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .blocks(&key, std::time::Instant::now())
     }
 
     fn saw(&self) {
@@ -620,7 +685,10 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<FocusWindowArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
+        if self.repeated(format!("focus:{}", a.target)) {
+            return Ok(fail(REPEAT_MSG));
+        }
         Ok(
             match tokio::task::spawn_blocking(move || vyra_core::focus::activate_window(&a.target))
                 .await
@@ -642,7 +710,10 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<WindowActionArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
+        if self.repeated(format!("window:{}:{}:{:?}", a.target, a.action, a.monitor)) {
+            return Ok(fail(REPEAT_MSG));
+        }
         Ok(
             match tokio::task::spawn_blocking(move || {
                 vyra_core::focus::window_action(&a.target, &a.action, a.monitor.as_deref())
@@ -669,7 +740,7 @@ impl Vyra {
         let do_paste = a.paste.unwrap_or(false);
         let action = a.action.trim().to_lowercase();
         if action == "write" || action == "set" {
-            let _g = self.action_lock.lock().await;
+            let _g = act!(self);
             let txt = a.text.unwrap_or_default();
             let copied = tokio::task::spawn_blocking(move || clipboard_write(&txt))
                 .await
@@ -715,7 +786,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<ScreenshotArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
         use base64::Engine;
         // 1:1 doğal çözünürlük yakın çekim (zoom_x, zoom_y verilmişse)
         if let (Some(zx), Some(zy)) = (a.zoom_x, a.zoom_y) {
@@ -861,7 +932,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<SnapshotArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
         let max = a.max_nodes.unwrap_or(150) as usize;
         let app_q = a.app.clone();
         let query = a.query.clone();
@@ -925,7 +996,13 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<ClickArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
+        if self.repeated(format!(
+            "click:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}:{:?}",
+            a.id, a.x, a.y, a.monitor, a.rx, a.ry, a.button
+        )) {
+            return Ok(fail(REPEAT_MSG));
+        }
         let prev_focus = vyra_core::focus::read().map(|f| f.id);
         let (target, clicked_xy) = if let Some(id) = a.id {
             (Target::Id(id), None)
@@ -985,7 +1062,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<HoverArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
         let target = if let Some(id) = a.id {
             Target::Id(id)
         } else {
@@ -1003,7 +1080,7 @@ impl Vyra {
 
     #[tool(description = "Left-button drag between two global coordinates.")]
     async fn drag(&self, Parameters(a): Parameters<DragArgs>) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
         Ok(
             match self
                 .run(move |b| b.drag((a.from_x, a.from_y), (a.to_x, a.to_y)))
@@ -1024,7 +1101,10 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<TypeArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
+        if self.repeated(format!("type:{}:{:?}", a.text, a.clear)) {
+            return Ok(fail(REPEAT_MSG));
+        }
         if let Some(want) = a.app.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             if let Some(cur) = vyra_core::focus::read() {
                 if !focus_matches_app(want, &cur) {
@@ -1085,7 +1165,7 @@ impl Vyra {
 
     #[tool(description = "Press key/shortcut and return updated focused window/tab title.")]
     async fn key(&self, Parameters(a): Parameters<KeyArgs>) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
         if is_blocked_key(&a.combo) {
             return Ok(fail(format!(
                 "REDDEDİLDİ: \"{}\" sistem kilitleme/oturum kapatma kısayolu engellendi.",
@@ -1134,7 +1214,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<ScrollArgs>,
     ) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
         let dir = match a.direction.as_str() {
             "up" => Dir::Up,
             "down" => Dir::Down,
@@ -1151,7 +1231,10 @@ impl Vyra {
 
     #[tool(description = "Open app, URL, URI, or file/folder; focuses if already running.")]
     async fn open(&self, Parameters(a): Parameters<OpenArgs>) -> Result<CallToolResult, McpError> {
-        let _g = self.action_lock.lock().await;
+        let _g = act!(self);
+        if self.repeated(format!("open:{}:{:?}", a.target, a.app)) {
+            return Ok(fail(REPEAT_MSG));
+        }
         Ok(
             match tokio::task::spawn_blocking(move || {
                 vyra_core::launch::open_with(&a.target, a.app.as_deref())
