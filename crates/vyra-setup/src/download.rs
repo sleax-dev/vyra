@@ -110,6 +110,40 @@ pub fn download(
     bail!("indirme tamamlanamadı: {}", item.url)
 }
 
+/// Üretici betiği gibi **sabitlenemeyen** küçük bir dosyayı belleğe indirir ve SHA-256'sını hesaplar.
+/// Yalnız https, en çok `max` bayt. Çağıran özeti kullanıcıya gösterip onay almadan çalıştırmamalıdır.
+pub fn fetch_unpinned(url: &str, max: u64) -> Result<(Vec<u8>, String)> {
+    if !url.starts_with("https://") {
+        bail!("yalnız https adresleri indirilir: {url}");
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let resp = agent
+        .get(url)
+        .call()
+        .with_context(|| format!("bağlanılamadı: {url}"))?;
+    if resp.status().as_u16() != 200 {
+        bail!("sunucu {} döndü: {url}", resp.status().as_u16());
+    }
+    let mut buf = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(max + 1)
+        .read_to_end(&mut buf)
+        .context("indirme kesildi")?;
+    if buf.len() as u64 > max {
+        bail!("dosya beklenenden büyük (> {max} bayt): {url}");
+    }
+    let sha = hex::encode(Sha256::digest(&buf));
+    Ok((buf, sha))
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    hex::encode(Sha256::digest(data))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

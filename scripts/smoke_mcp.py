@@ -59,6 +59,21 @@ fcntl.flock(lock, fcntl.LOCK_UN); lock.close()
 r = tool("open", target="vyra-smoke-yok")
 ok("başka bir vyra istemcisi" not in r["content"][0]["text"].lower(), "kilit bırakılınca eylem yeniden çalıştı")
 
+# Fiziksel onay kapısı: model `confirmed=true` yollasa bile kapatma YAPILMAZ, yalnız onay isteği yazılır
+# ve istek beklerken giriş araçları kapanır (model karta kendisi tıklayamaz).
+for act in ("shutdown", "reboot"):
+    r = tool("system", action=act, confirmed=True)
+    t = r["content"][0]["text"]
+    ok("ONAY BEKLENİYOR" in t and "kapatılıyor" not in t and "başlatılıyor" not in t, f"{act}: confirmed=true yok sayıldı, onay istendi")
+pend = f"{data}/confirm/pending.txt"
+ok(os.path.exists(pend) and oct(os.stat(pend).st_mode & 0o777) == "0o600", "bekleyen onay dosyası yalnız sahibine açık (0600)")
+for name, args in [("click", {"x": 5, "y": 5}), ("key", {"combo": "Return"}), ("type_text", {"text": "x"}), ("open", {"target": "vyra-smoke-yok"})]:
+    r = tool(name, **args)
+    ok(r.get("isError") is True and "onay kartı" in r["content"][0]["text"], f"onay beklerken {name} kapalı")
+os.remove(pend)
+r = tool("open", target="vyra-smoke-yok")
+ok("onay kartı" not in r["content"][0]["text"], "onay kalkınca giriş araçları yeniden açıldı")
+
 p.stdin.close(); p.wait(timeout=5)
 ok(not glob.glob(f"{data}/ipc/*.txt"), "çıkışta ipc dosyası silindi")
 print("duman testi geçti")

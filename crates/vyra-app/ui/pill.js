@@ -2,7 +2,7 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 const txt = $("txt"), label = $("label"), reply = $("reply"), cv = $("cv"), hint = $("hint");
-const st = { voice: false, muted: false, working: false, speech: false, text: "", err: false, open: false, seen: false, wake: 0 };
+const st = { voice: false, muted: false, working: false, ask: null, speech: false, text: "", err: false, open: false, seen: false, wake: 0 };
 /* Ses modunda konuşma yokken panel çentiğe küçülür; konuşma, üzerine gelme ya da yeni açılış onu büyütür. */
 const awake = () => st.speech || hovering || st.open || Date.now() < st.wake;
 let sleepT;
@@ -14,6 +14,7 @@ function setIcon(btn, id) { btn.querySelector("use").setAttribute("href", "#" + 
 
 /* Görünüm: çalışıyor > dinliyor > açık (üzerine gelindi, yazılıyor, yanıt var) > boşta çentik. */
 function mode() {
+  if (st.ask) return "ask";   // onay kartı her şeyin önünde: kullanıcı kararı bekleniyor
   if (st.working) return "work";
   const reply = st.text && (!st.seen || hovering);
   if (st.voice) return awake() || reply ? "live" : "idle";
@@ -22,7 +23,7 @@ function mode() {
 let lastMode = "";
 function render() {
   const m = mode(), live = m === "live";
-  for (const v of ["idle", "field", "live", "work"]) $(v).hidden = v !== m;
+  for (const v of ["idle", "field", "live", "work", "ask"]) $(v).hidden = v !== m;
   if (m !== lastMode && lastMode) { pill.classList.remove("bump"); void pill.offsetWidth; if (m === "work") pill.classList.add("bump"); setTimeout(() => pill.classList.remove("bump"), 320); }
   lastMode = m;
   document.body.classList.toggle("speech", st.speech && !st.muted);
@@ -117,7 +118,7 @@ function clearReply() {
 }
 
 /* Ada boyutu: görünüme göre genişlik, yanıt varsa yükseklik. Pencere büyürken hemen, küçülürken animasyon bitince boyutlanır. */
-const WIDTH = { idle: 132, field: 420, live: 340, work: 340 };
+const WIDTH = { idle: 132, field: 420, live: 340, work: 340, ask: 420 };
 let notchH = 0;
 /* macOS çentiği ({w, h} mantıksal piksel): boşta ada çentiğin ölçüsünde, yazılar çentiğin altına iner. */
 listen("pill-notch", ({ payload }) => {
@@ -244,6 +245,23 @@ $("wave").onclick = voiceOff;
 $("kbd").onclick = voiceOff;
 $("mute").onclick = () => invoke("voice_mute", { on: !st.muted });
 $("stop").onclick = () => invoke("stop");
+/* Onay kartı: model değil kullanıcı karar verir; onay ancak fiziksel fare tıklamasıyla geçer (arka uç doğrular). */
+const ASK = { poweroff: "Bilgisayar kapatılsın mı?", reboot: "Bilgisayar yeniden başlatılsın mı?" };
+let askT;
+listen("confirm-ask", ({ payload }) => {
+  st.ask = payload; $("asktxt").textContent = ASK[payload.action] || "İşlem onaylansın mı?";
+  clearTimeout(askT); askT = setTimeout(() => { st.ask = null; render(); }, payload.secs * 1000);
+  render();
+});
+listen("confirm-clear", () => { clearTimeout(askT); st.ask = null; render(); });
+async function answer(approve) {
+  if (!st.ask) return;
+  try { await invoke("confirm_answer", { id: st.ask.id, approve }); }
+  catch (err) { if (approve) { show(String(err), true); } st.ask = approve ? st.ask : null; }
+  render();
+}
+$("allow").onclick = () => answer(true);
+$("deny").onclick = () => answer(false);
 $("close").onclick = () => invoke("hide_pill");
 
 addEventListener("keydown", (e) => {

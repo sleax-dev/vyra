@@ -103,3 +103,6 @@ body.error #pill{animation:shake .5s}
 body.error #reply p{color:var(--bad)}
 @keyframes shake{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
 @media (prefers-reduced-motion:reduce){#pill,.slot,#reply .w,#label .flap,.bars i,.orb::after{animation:none!important}#pill{transition:none}.shimmer{animation:none;color:var(--fg2);background:none}}
+/* Onay kartı (kapat / yeniden başlat): metin solda, Reddet ve Onayla sağda. */
+#ask #asktxt{flex:1;min-width:0;font-size:13.5px;font-weight:550;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ask .ib.solid{width:auto;padding:0 14px;border-radius:99px;font:inherit;font-size:13px;font-weight:600}

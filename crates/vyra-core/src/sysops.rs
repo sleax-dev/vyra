@@ -6,30 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Güç işlemleri (`shutdown`, `reboot`, `sleep`, `lock`).
-/// `shutdown` ve `reboot` için `confirmed == true` donanım/araç düzeyinde zorunludur!
-pub fn power(action: &str, confirmed: bool) -> Result<String, String> {
+/// `shutdown` ve `reboot` burada **çalışmaz**: yalnız kullanıcının onayını bekleyen bir istek yazılır
+/// ([`crate::confirm`]); işlemi uygulama, kullanıcı karta tıkladıktan sonra [`power_execute`] ile yapar.
+pub fn power(action: &str) -> Result<String, String> {
     let act = action.trim().to_lowercase();
     match act.as_str() {
-        "shutdown" | "poweroff" | "kapat" => {
-            if !confirmed {
-                return Err(
-                    "ONAY GEREKİYOR: Bilgisayarı tamamen kapatmadan önce kullanıcıdan açık onay al. Kullanıcı onayladıysa `system(action=\"shutdown\", confirmed=true)` çağır."
-                        .into(),
-                );
-            }
-            spawn_delayed_power("poweroff")?;
-            Ok("Bilgisayar kapatılıyor.".into())
-        }
-        "reboot" | "restart" | "yeniden_baslat" => {
-            if !confirmed {
-                return Err(
-                    "ONAY GEREKİYOR: Bilgisayarı yeniden başlatmadan önce kullanıcıdan açık onay al. Kullanıcı onayladıysa `system(action=\"reboot\", confirmed=true)` çağır."
-                        .into(),
-                );
-            }
-            spawn_delayed_power("reboot")?;
-            Ok("Bilgisayar yeniden başlatılıyor.".into())
-        }
+        "shutdown" | "poweroff" | "kapat" => request_power("poweroff"),
+        "reboot" | "restart" | "yeniden_baslat" => request_power("reboot"),
         "sleep" | "suspend" | "uyku" => {
             spawn_delayed_power("suspend")?;
             Ok("Bilgisayar uyku moduna alınıyor.".into())
@@ -61,6 +44,25 @@ pub fn power(action: &str, confirmed: bool) -> Result<String, String> {
             }
         }
         other => Err(format!("bilinmeyen güç işlemi: {other}")),
+    }
+}
+
+fn request_power(kind: &str) -> Result<String, String> {
+    crate::confirm::request(kind)?;
+    Ok(format!(
+        "ONAY BEKLENİYOR: Kullanıcının ekranında onay kartı açıldı. Onayı yalnız kullanıcı kartı tıklayarak verebilir; sen onaylayamazsın. Kullanıcıya kartı onaylamasını ya da reddetmesini söyle ve bekle ({} sn).",
+        crate::confirm::TTL_SECS
+    ))
+}
+
+/// Kullanıcı onay kartını onayladıktan sonra uygulama tarafından çağrılır (MCP'den erişilemez).
+pub fn power_execute(kind: &str) -> Result<String, String> {
+    match kind {
+        "poweroff" => spawn_delayed_power("poweroff").map(|_| "Bilgisayar kapatılıyor.".into()),
+        "reboot" => {
+            spawn_delayed_power("reboot").map(|_| "Bilgisayar yeniden başlatılıyor.".into())
+        }
+        other => Err(format!("geçersiz güç komutu: {other}")),
     }
 }
 
@@ -745,12 +747,10 @@ mod tests {
     }
 
     #[test]
-    fn guc_onay_kapisi_ve_korumali_surecler() {
-        // Onaysız shutdown ve reboot KESİNLİKLE reddedilmeli!
-        let err = power("shutdown", false).unwrap_err();
-        assert!(err.contains("ONAY GEREKİYOR"), "{err}");
-        let err = power("reboot", false).unwrap_err();
-        assert!(err.contains("ONAY GEREKİYOR"), "{err}");
+    fn guc_turleri_ve_korumali_surecler() {
+        // Güç işlemi yalnız bilinen iki türle çalışır; test gerçek kapatmayı asla tetiklemez.
+        assert!(power_execute("rm -rf /").is_err());
+        assert!(power_execute("suspend").is_err());
         // Korumalı süreçler kapatılamaz:
         assert!(is_protected_process("systemd"));
         assert!(is_protected_process("kwin_wayland"));

@@ -301,15 +301,28 @@ function renderClientFooter(c) {
     inst.type = "button";
     inst.className = "primary";
     inst.textContent = T("ai.installBtn");
+    let approved = null;
     inst.onclick = async () => {
       inst.disabled = true;
-      inst.textContent = T("ai.installing");
-      $("#clientNote").textContent = T("ai.installNote", { name: c.name });
       try {
-        const msg = await invoke("install_client", { clientId: c.id });
+        if (!approved) {
+          // Betikle kurulan istemci: önce indir ve özetini göster; kullanıcı onaylamadan çalıştırma.
+          const pre = await invoke("install_prepare", { clientId: c.id });
+          if (pre) {
+            approved = pre.sha256;
+            $("#clientNote").textContent = T("ai.verifyNote", { url: pre.url, sha: pre.sha256, bytes: pre.bytes });
+            inst.textContent = T("ai.approveBtn");
+            inst.disabled = false;
+            return;
+          }
+        }
+        inst.textContent = T("ai.installing");
+        $("#clientNote").textContent = T("ai.installNote", { name: c.name });
+        const msg = await invoke("install_client", { clientId: c.id, approvedSha: approved });
         $("#clientNote").textContent = msg;
         await loadClients(c.id);
       } catch (e) {
+        approved = null;
         $("#clientNote").textContent = String(e);
         inst.disabled = false;
         inst.textContent = T("ai.retry");

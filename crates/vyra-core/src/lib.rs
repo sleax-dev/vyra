@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod body;
 pub mod clients;
 pub mod clock;
+pub mod confirm;
 pub mod cursor_fx;
 pub mod desktop;
 pub mod focus;

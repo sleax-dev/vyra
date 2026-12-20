@@ -186,8 +186,6 @@ struct SystemArgs {
     dir: Option<String>,
     /// Brightness 5..100.
     percent: Option<u32>,
-    /// Required true for shutdown/reboot after user confirms.
-    confirmed: Option<bool>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -581,6 +579,10 @@ impl Vyra {
     /// (yazılamaz dizin) eylemler engellenmez, yalnız süreç içi sıra uygulanır.
     async fn act(&self) -> Result<Acting, String> {
         let order = self.action_lock.clone().lock_owned().await;
+        // Kullanıcının onay kartı açıkken model karta kendisi tıklayamasın (fiziksel onay kapısı).
+        if vyra_core::confirm::pending().is_some() {
+            return Err(vyra_core::confirm::INPUT_BLOCKED.into());
+        }
         let dir = vyra_core::ipc::data_dir();
         let deadline = tokio::time::Instant::now() + CLAIM_WAIT;
         loop {
@@ -1295,14 +1297,13 @@ impl Vyra {
     }
 
     #[tool(
-        description = "OS control: info, list_apps, find_file, kill_app, brightness, sleep, lock, shutdown/reboot (confirmed=true after user confirms)."
+        description = "OS control: info, list_apps, find_file, kill_app, brightness, sleep, lock, shutdown/reboot (shutdown/reboot only open a confirmation card for the user; you cannot confirm, and input tools are paused until the user decides)."
     )]
     async fn system(
         &self,
         Parameters(a): Parameters<SystemArgs>,
     ) -> Result<CallToolResult, McpError> {
         let act = a.action.trim().to_lowercase();
-        let confirmed = a.confirmed.unwrap_or(false);
         Ok(
             match tokio::task::spawn_blocking(move || match act.as_str() {
                 "info" | "status" => Ok(vyra_core::sysops::system_info()),
@@ -1322,7 +1323,7 @@ impl Vyra {
                 }
                 "brightness" => vyra_core::sysops::brightness(a.percent.unwrap_or(70)),
                 "shutdown" | "poweroff" | "reboot" | "restart" | "sleep" | "suspend" | "lock" => {
-                    vyra_core::sysops::power(&act, confirmed)
+                    vyra_core::sysops::power(&act)
                 }
                 other => Err(format!(
                     "bilinmeyen sistem işlemi: {other} (info, list_apps, find_file, kill_app, brightness, sleep, lock, shutdown, reboot)"

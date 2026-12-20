@@ -1,6 +1,6 @@
 # DeskDive → Vyra: Analiz ve Aktarım Planı
 
-> **Durum (2026-12-20 ~06:10): UYGULAMA BAŞLADI.** Sleax onay verdi ve "profesyonel olmayan, sağlıksız ya da basit kalmış her şeyi baştan yap" dedi. Faz 0 ve Faz 1 uygulandı ve testlendi (aşağıda §A). Faz 2 (fiziksel onay kapısı) ve sonrası sırada. Her faz ayrı commit olarak işlenir.
+> **Durum (2026-12-20 ~06:10): UYGULAMA BAŞLADI.** Sleax onay verdi ve "profesyonel olmayan, sağlıksız ya da basit kalmış her şeyi baştan yap" dedi. Faz 0 ve Faz 1 uygulandı ve testlendi (aşağıda §A). Faz 2 (fiziksel onay kapısı) uygulandı, sonrası sırada. Her faz ayrı commit olarak işlenir.
 >
 > Tarih: 2026-12-20 · İncelenen: `lymvista/DeskDive` `main`, v0.4.1 (kaynak salt okunur açıldı, çalıştırılmadı) · Karşılaştırılan: `~/project/vyra` (v0.1.0, `f8aa792`).
 > Kural hatırlatması (`projects/vyra/Kurallar.md`): önce yerelde derle (`install-local.sh`), Sleax'ın PC'sinde test, **GitHub'a commit/push yalnız Sleax açıkça "GitHub'a at" derse**.
