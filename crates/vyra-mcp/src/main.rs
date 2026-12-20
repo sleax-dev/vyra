@@ -1477,6 +1477,20 @@ async fn serve_ipc(
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // `vyra-mcp doctor [--json]`: sunucu başlatmadan salt okunur kurulum denetimi.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("doctor") {
+        let checks = vyra_core::doctor::run(&vyra_core::ipc::data_dir());
+        if args.iter().any(|a| a == "--json") {
+            println!(
+                "{}",
+                serde_json::json!({"ok": checks.iter().all(|c| c.ok), "checks": checks})
+            );
+        } else {
+            println!("{}", vyra_core::doctor::render(&checks));
+        }
+        std::process::exit(i32::from(!checks.iter().all(|c| c.ok)));
+    }
     let inbox = Arc::new(Inbox::default());
     let gate = Arc::new(std::sync::OnceLock::new());
     let (i, g) = (inbox.clone(), gate.clone());

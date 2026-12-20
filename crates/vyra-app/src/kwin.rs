@@ -359,6 +359,9 @@ pub fn window_action(target: &str, action: &str, monitor: Option<&str>) -> Resul
            }}\n\
          }}\n"
     );
+    // Sabit dosya adı ve betik adı kullanılır: eşzamanlı iki çağrı birbirinin betiğini ezmesin.
+    static ACT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one_at_a_time = ACT_LOCK.lock_safe();
     let path = vyra_core::ipc::data_dir().join("kwin-act.js");
     std::fs::write(&path, js).map_err(|e| e.to_string())?;
     call("unloadScript", &["vyra-act"]);

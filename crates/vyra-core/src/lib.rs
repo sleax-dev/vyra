@@ -6,6 +6,7 @@ pub mod clock;
 pub mod confirm;
 pub mod cursor_fx;
 pub mod desktop;
+pub mod doctor;
 pub mod focus;
 pub mod guard;
 pub mod history;
