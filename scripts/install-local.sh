@@ -41,4 +41,7 @@ X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
 DESK
 update-desktop-database "$APPS" 2>/dev/null || true
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
+if command -v systemctl >/dev/null && systemctl --user is-active --quiet vyra.service 2>/dev/null; then
+  systemctl --user restart vyra.service
+fi
 echo "Kuruldu: uygulama menüsünde \"Vyra\" diye aratabilirsin ($BIN/vyra-app)."
