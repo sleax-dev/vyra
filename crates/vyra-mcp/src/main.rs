@@ -1666,4 +1666,138 @@ mod tests {
         assert!(!is_blocked_key("ctrl+shift+t"));
         assert!(!is_blocked_key("Enter"));
     }
+
+    #[test]
+    fn engellenen_tus_ailesi_tam() {
+        // Güç/uyku/sysrq tek başına; büyük-küçük harf ve Super takma adları fark etmez.
+        for k in [
+            "power", "Sleep", "SysRq", "Super+l", "meta+L", "win+l", "cmd+l",
+        ] {
+            assert!(is_blocked_key(k), "{k} engellenmeli");
+        }
+        // Ctrl+Alt+F1..F12 ve Ctrl+Alt+Delete/Backspace engelli; F0, F13 ve tek başına Ctrl+F2 serbest.
+        for n in 1..=12 {
+            assert!(is_blocked_key(&format!("ctrl+alt+f{n}")), "f{n}");
+        }
+        for k in ["ctrl+alt+backspace", "Control+Alt+Delete"] {
+            assert!(is_blocked_key(k), "{k}");
+        }
+        for k in [
+            "ctrl+alt+f0",
+            "ctrl+alt+f13",
+            "ctrl+f2",
+            "alt+f4",
+            "super+d",
+            "ctrl+alt+t",
+            "l",
+            "ctrl+l",
+        ] {
+            assert!(!is_blocked_key(k), "{k} serbest olmalı");
+        }
+    }
+
+    #[test]
+    fn koordinat_sinirlari() {
+        let ms = monitors();
+        // rx/ry 0..1000; 1001 reddedilir, 1000 monitörün son pikseline düşer (dışına değil).
+        assert!(resolve_xy(&ms, Some("DP-2"), Some(1001), Some(0), None, None).is_err());
+        assert!(resolve_xy(&ms, Some("DP-2"), Some(0), Some(1001), None, None).is_err());
+        assert_eq!(
+            resolve_xy(&ms, Some("DP-2"), Some(1000), Some(1000), None, None).unwrap(),
+            (1080 + 1919, 1079)
+        );
+        // Ham koordinat: monitör kenarları (iki monitör bitişik), negatif ve sağ dışı reddedilir.
+        assert!(resolve_xy(&ms, None, None, None, Some(0), Some(0)).is_ok());
+        assert!(resolve_xy(&ms, None, None, None, Some(1079), Some(1919)).is_ok());
+        assert!(resolve_xy(&ms, None, None, None, Some(2999), Some(1079)).is_ok());
+        for (x, y) in [(-1, 0), (0, -1), (3000, 0), (2999, 1080), (1079, 1920)] {
+            let e = resolve_xy(&ms, None, None, None, Some(x), Some(y)).unwrap_err();
+            assert!(e.contains("REDDEDİLDİ"), "({x},{y}): {e}");
+        }
+        // Eksik argüman.
+        assert!(resolve_xy(&ms, None, None, None, Some(5), None).is_err());
+        assert!(resolve_xy(&ms, Some("DP-2"), Some(5), None, None, None).is_err());
+    }
+
+    #[test]
+    fn tiklama_koruma_ayrintilari() {
+        let mut ws = windows();
+        // Küçültülmüş pencere ve boş `app` tıklamayı engellemez; pill'in küçültülmüşü de engel değildir.
+        assert!(guard_click_point(1500, 500, Some("  "), &ws).is_ok());
+        ws[2].minimized = true;
+        assert!(guard_click_point(2000, 50, None, &ws).is_ok());
+        ws[2].minimized = false;
+        // Pill'in kenarı dahil, bir piksel dışı serbest.
+        assert!(guard_click_point(1810, 26, None, &ws).is_err());
+        assert!(guard_click_point(1809, 26, None, &ws).is_ok());
+        assert!(guard_click_point(2270, 26, None, &ws).is_ok());
+        // Pencere listesinde olmayan uygulama için engelleme yok (liste eksik olabilir).
+        assert!(guard_click_point(10, 10, Some("hiç-yok-uygulama"), &ws).is_ok());
+        // Geniş bir Vyra penceresi (ayarlar, w >= 600) pill sayılmaz.
+        ws.push(WindowInfo {
+            id: "{4}".into(),
+            class: "vyra-app".into(),
+            caption: "Ayarlar".into(),
+            output: "DP-1".into(),
+            x: 100,
+            y: 100,
+            w: 900,
+            h: 700,
+            ..Default::default()
+        });
+        assert!(guard_click_point(500, 500, None, &ws).is_ok());
+    }
+
+    /// Araç sürümlerinin tek kaynağı: yalnız yan etkisiz araçlar salt-okunur işaretli olmalı.
+    #[test]
+    fn arac_listesi_ve_salt_okunur_ipucu() {
+        const RO: [&str; 5] = ["monitors", "windows", "snapshot", "screenshot", "projects"];
+        let tools = Vyra::tool_router().list_all();
+        assert_eq!(
+            tools.len(),
+            22,
+            "araç sayısı belgelerle (22) tutarlı olmalı"
+        );
+        for t in &tools {
+            let ro = t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true);
+            assert_eq!(ro, RO.contains(&&*t.name), "{}: readOnlyHint", t.name);
+        }
+    }
+
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn vyra_for_test() -> Vyra {
+        let (body, _) = vyra_body::default_body();
+        Vyra::new(Arc::new(Inbox::default()), Arc::default(), body)
+    }
+
+    /// Onay kartı açıkken hiçbir giriş aracı eyleme geçemez (modelin karta kendisi tıklamasını önler);
+    /// kart kalkınca eylem yeniden mümkündür.
+    #[tokio::test]
+    async fn onay_karti_acikken_girisler_kapali() {
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("vyra-mcp-test-{}", std::process::id()));
+        std::env::set_var("VYRA_DATA_DIR", &d);
+        let _ = std::fs::remove_dir_all(&d);
+        let v = vyra_for_test();
+        assert!(v.act().await.is_ok(), "kart yokken eylem serbest");
+        let p = vyra_core::confirm::request("poweroff").unwrap();
+        let e = v.act().await.err().expect("kart açıkken engellenmeli");
+        assert_eq!(e, vyra_core::confirm::INPUT_BLOCKED);
+        vyra_core::confirm::resolve(&p.id).unwrap();
+        assert!(v.act().await.is_ok(), "karar sonrası eylem yeniden açık");
+        std::env::remove_var("VYRA_DATA_DIR");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Tekrar koruması anahtarı: aynı anahtar 4. kez engellenir, farklı anahtar sayacı sıfırlar.
+    #[test]
+    fn tekrar_korumasi_anahtara_gore() {
+        let v = vyra_for_test();
+        let k = |s: &str| v.repeated(s.to_string());
+        assert!(!k("a") && !k("a") && !k("a"));
+        assert!(k("a"), "4. aynı eylem engellenmeli");
+        assert!(!k("b"), "farklı eylem sayacı sıfırlar");
+        assert!(!k("a"));
+    }
 }
