@@ -88,7 +88,7 @@ cd vyra
 This builds release binaries (enabling Vulkan GPU acceleration for Whisper when Vulkan headers and `glslc` are available) and installs the icon, desktop launcher, and binaries into `~/.local/share/vyra/bin/`.
 
 ### Build from source on macOS & Windows
-Requires Rust 1.80+:
+Requires Rust 1.94+ (the MSRV CI checks):
 ```bash
 git clone https://github.com/sleax-dev/vyra.git
 cd vyra

@@ -33,6 +33,21 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
+/// Veri dizinini oluşturur ve yalnız kullanıcıya açar (0700). İçindeki `windows.json` (açık pencere başlıkları),
+/// `focus`, `cursor_pos` gibi durum dosyaları 0644 yazılır; dizin 0755 kalırsa ev dizini kapalı olmayan
+/// sistemlerde (ör. 0755 ev dizini) başka kullanıcılar okuyabilir.
+pub fn secure_data_dir() {
+    let d = data_dir();
+    if fs::create_dir_all(&d).is_err() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&d, fs::Permissions::from_mode(0o700));
+    }
+}
+
 /// Her MCP örneği kendi dosyasını yazar (`ipc/<pid>.txt`): birden çok istemci birbirini ezmez.
 fn dir() -> PathBuf {
     data_dir().join("ipc")
@@ -155,6 +170,23 @@ mod send_tests {
         let mut s = String::new();
         live.accept().unwrap().0.read_to_string(&mut s).unwrap();
         assert_eq!(s, "tok\nmerhaba dünya\n");
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn veri_dizini_0700_olur() {
+        use std::os::unix::fs::PermissionsExt;
+        let _g = crate::ipc::ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("vyra-dir-test-{}", new_token()));
+        fs::create_dir_all(&d).unwrap();
+        fs::set_permissions(&d, fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("VYRA_DATA_DIR", &d);
+        secure_data_dir();
+        assert_eq!(
+            fs::metadata(&d).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         let _ = fs::remove_dir_all(d);
     }
 }

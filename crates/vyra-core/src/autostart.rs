@@ -61,6 +61,25 @@ pub fn is_enabled() -> bool {
     }
 }
 
+/// systemd kullanıcı birimi. `VYRA_LOG` bilerek yok: o bayrak duyulan cümleleri stderr'e (yani journal'a) yazar ve
+/// "Geçmişi temizle" onu silmez. Tanı için elle `VYRA_LOG=1 vyra-app` çalıştırılır.
+#[cfg(target_os = "linux")]
+fn systemd_unit(bin: &str) -> String {
+    format!(
+        "[Unit]\n\
+         Description=Vyra (Local Voice AI Desktop Assistant)\n\
+         After=graphical-session.target pipewire.service pipewire-pulse.service\n\
+         PartOf=graphical-session.target\n\n\
+         [Service]\n\
+         Type=simple\n\
+         ExecStart={bin}\n\
+         Restart=on-failure\n\
+         RestartSec=3\n\n\
+         [Install]\n\
+         WantedBy=graphical-session.target\n"
+    )
+}
+
 /// Sistem başlangıcında otomatik başlatmayı açar veya kapatır (Linux, macOS, Windows).
 pub fn set_enabled(enable: bool) -> Result<(), String> {
     let bin = current_binary();
@@ -84,20 +103,7 @@ pub fn set_enabled(enable: bool) -> Result<(), String> {
         if enable {
             if has_systemd {
                 std::fs::create_dir_all(&unit_dir).map_err(|e| e.to_string())?;
-                let unit = format!(
-                    "[Unit]\n\
-                     Description=Vyra (Local Voice AI Desktop Assistant)\n\
-                     After=graphical-session.target pipewire.service pipewire-pulse.service\n\
-                     PartOf=graphical-session.target\n\n\
-                     [Service]\n\
-                     Type=simple\n\
-                     ExecStart={bin_str}\n\
-                     Restart=on-failure\n\
-                     RestartSec=3\n\
-                     Environment=VYRA_LOG=1\n\n\
-                     [Install]\n\
-                     WantedBy=graphical-session.target\n"
-                );
+                let unit = systemd_unit(&bin_str);
                 std::fs::write(&unit_file, unit).map_err(|e| e.to_string())?;
                 let _ = std::process::Command::new("systemctl")
                     .args(["--user", "daemon-reload"])
@@ -204,5 +210,20 @@ pub fn set_enabled(enable: bool) -> Result<(), String> {
     {
         let _ = (enable, bin_str);
         Err("bu işletim sisteminde otomatik başlatma desteklenmiyor".into())
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::systemd_unit;
+
+    #[test]
+    fn birim_duyulan_metni_gunluge_yazdirmaz() {
+        let u = systemd_unit("/x/vyra-app");
+        assert!(u.contains("ExecStart=/x/vyra-app\n"));
+        assert!(
+            !u.contains("VYRA_LOG"),
+            "VYRA_LOG journal'a konuşma metni sızdırır"
+        );
     }
 }

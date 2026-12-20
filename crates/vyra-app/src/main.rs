@@ -1627,6 +1627,7 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 }
 
 fn main() {
+    vyra_core::ipc::secure_data_dir();
     tauri::Builder::default()
         // Pencere kapatılınca uygulama kapanmaz, gizlenir: tepsiden geri açılır.
         .on_window_event(|w, e| {

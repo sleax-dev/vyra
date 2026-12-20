@@ -661,7 +661,10 @@ impl Vyra {
             .map_err(|e| e.to_string())?
     }
 
-    #[tool(description = "List monitors and vision scope.")]
+    #[tool(
+        description = "List monitors and vision scope.",
+        annotations(read_only_hint = true)
+    )]
     async fn monitors(&self) -> Result<CallToolResult, McpError> {
         let s = vyra_core::settings::Settings::load();
         let panel = s.monitor_mode().to_string();
@@ -682,7 +685,10 @@ impl Vyra {
         })
     }
 
-    #[tool(description = "List open windows with title, monitor, geometry, focus.")]
+    #[tool(
+        description = "List open windows with title, monitor, geometry, focus.",
+        annotations(read_only_hint = true)
+    )]
     async fn windows(&self) -> Result<CallToolResult, McpError> {
         let wins = vyra_core::focus::read_windows();
         if wins.is_empty() {
@@ -806,7 +812,8 @@ impl Vyra {
     }
 
     #[tool(
-        description = "Take coordinate-ruled screenshot (use only when needed; zoom_x/zoom_y for 1:1 crop)."
+        description = "Take coordinate-ruled screenshot (use only when needed; zoom_x/zoom_y for 1:1 crop).",
+        annotations(read_only_hint = true)
     )]
     async fn screenshot(
         &self,
@@ -942,7 +949,10 @@ impl Vyra {
         )
     }
 
-    #[tool(description = "List registered code project folders.")]
+    #[tool(
+        description = "List registered code project folders.",
+        annotations(read_only_hint = true)
+    )]
     async fn projects(&self) -> Result<CallToolResult, McpError> {
         let s = vyra_core::settings::Settings::load();
         Ok(text(if s.projects.is_empty() {
@@ -988,7 +998,8 @@ impl Vyra {
     }
 
     #[tool(
-        description = "Kullanıcının sesle söylediği metni bekler. Metin varsa hemen, yoksa süre dolana kadar bekleyip döner. 'sessizlik' dönerse tekrar çağır."
+        description = "Kullanıcının sesle söylediği metni bekler. Metin varsa hemen, yoksa süre dolana kadar bekleyip döner. 'sessizlik' dönerse tekrar çağır.",
+        annotations(read_only_hint = true)
     )]
     async fn listen(
         &self,
@@ -1006,7 +1017,10 @@ impl Vyra {
         ))
     }
 
-    #[tool(description = "Accessibility UI element tree with global coordinates.")]
+    #[tool(
+        description = "Accessibility UI element tree with global coordinates.",
+        annotations(read_only_hint = true)
+    )]
     async fn snapshot(
         &self,
         Parameters(a): Parameters<SnapshotArgs>,
@@ -1377,7 +1391,10 @@ impl Vyra {
         )
     }
 
-    #[tool(description = "Short sleep (max 3000 ms).")]
+    #[tool(
+        description = "Short sleep (max 3000 ms).",
+        annotations(read_only_hint = true)
+    )]
     async fn wait(&self, Parameters(a): Parameters<WaitArgs>) -> Result<CallToolResult, McpError> {
         tokio::time::sleep(Duration::from_millis(a.ms.min(3_000))).await;
         Ok(text("tamam"))
@@ -1529,6 +1546,7 @@ async fn main() -> anyhow::Result<()> {
         }
         std::process::exit(i32::from(!checks.iter().all(|c| c.ok)));
     }
+    vyra_core::ipc::secure_data_dir();
     let inbox = Arc::new(Inbox::default());
     let gate = Arc::new(std::sync::OnceLock::new());
     let (i, g) = (inbox.clone(), gate.clone());

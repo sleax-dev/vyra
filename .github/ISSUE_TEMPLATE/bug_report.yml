@@ -1,0 +1,21 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes: { label: Vyra version, description: "Output of `vyra-mcp doctor` (first line)" }
+    validations: { required: true }
+  - type: input
+    id: platform
+    attributes: { label: OS and desktop, placeholder: "Arch Linux, KDE Plasma 6 Wayland, 2 monitors" }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: What happened, description: "Steps, what you expected, what you saw" }
+    validations: { required: true }
+  - type: textarea
+    id: doctor
+    attributes:
+      label: "`vyra-mcp doctor` output"
+      render: text

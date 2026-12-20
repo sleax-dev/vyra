@@ -22,6 +22,11 @@ names = sorted(t["name"] for t in call("tools/list")["result"]["tools"])
 EXPECTED = ["monitors", "windows", "focus_window", "window_action", "clipboard", "snapshot", "screenshot", "click", "hover", "drag",
             "type_text", "key", "scroll", "open", "media", "system", "memory", "wait", "code", "projects", "consult", "listen"]
 ok(names == sorted(EXPECTED), f"araçlar: {names}")
+# Salt-okunur ipucu yalnız gerçekten yan etkisiz araçlarda olmalı (istemciler buna göre onay isteyebilir).
+by = {t["name"]: t for t in call("tools/list")["result"]["tools"]}
+RO = {"monitors", "windows", "snapshot", "screenshot", "projects", "listen", "wait"}
+ro = {n for n, t in by.items() if (t.get("annotations") or {}).get("readOnlyHint") is True}
+ok(ro == RO, f"readOnlyHint yalnız salt-okunur araçlarda: {sorted(ro)}")
 
 r = tool("listen", seconds=1)  # ilk listen söz kapısını yayınlar
 ok(r["content"][0]["text"] == "sessizlik", "listen sessizlik döndü")

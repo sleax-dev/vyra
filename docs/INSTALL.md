@@ -12,7 +12,7 @@ You do not need to configure terminal tools manually. During first-run setup (or
 - **opencode** (`opencode`) and **Goose** (`goose`): free and offline with local Ollama, with no account required.
 - **Qwen Code** (`qwen`): works with a free Qwen account via browser sign-in.
 
-Building from source requires Rust 1.80+: https://rustup.rs
+Building from source requires Rust 1.94+: https://rustup.rs
 
 ## Linux (Arch, Ubuntu/Debian, Fedora)
 
