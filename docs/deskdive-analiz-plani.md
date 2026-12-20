@@ -91,7 +91,7 @@ Denetim yöntemi: `clippy`, `cargo fmt --check`, `cargo test`, grep taramaları,
 | Kapalı IPC kümesi olan daemon | Alınmadı | stdio + jeton kapısı bu kullanım için yeterli; daemon ek saldırı yüzeyi |
 | Bulut gerçek zamanlı ses (Gemini Live vb.) | Alınmadı | "Her şey ücretsiz" kuralına aykırı; yerel whisper + VAD + uyandırma kelimesi önde |
 | Sondalanan oturum algılama (`session.rs`) | Alınmadı | Desteklenen hedef KDE Wayland; `vyra-mcp doctor` oturumu raporluyor |
-| Kodda "risk tabanı" (yıkıcı tuşlarda inceleme) | Alınmadı | Onay kartı şu an yalnız kapat/yeniden başlat taşıyor; genelleştirmek ayrı tasarım. Şimdilik istem düzeyi kural |
+| Kodda "risk tabanı" (yıkıcı tuşlarda inceleme) | **Planlandı (v0.3), kapsamı daraltıldı** | Onay kartı şu an yalnız kapat/yeniden başlat taşıyor. DeskDive'ın listesi "gönder/Enter"i de onaylatır; bu, sahibin kuralıyla (mesaj göndermek günlük iştir, onay yalnız sudo, parola, ödeme, kalıcı silme) çelişir. Vyra'da kapsam: kalıcı silme (Shift+Delete, terminalde `rm`/`shred`/`del`, "kalıcı olarak sil" düğmeleri), ödeme/satın alma, sudo ve parola istemleri. Neden şimdi değil: bekleyen istek eylemi taşımalı, MCP çağrısı beklemeli ve onaydan sonra devam etmeli; yarım bırakılırsa hiç başlamamaktan kötü. Şimdilik istem düzeyi kural. ROADMAP v0.3 |
 | Gözleme bağlı koordinat tıklaması | Alınmadı | Model kimliği nadiren geçirirse zayıf kalır |
 | macOS/Windows ProgressGuard ve fiziksel basış izleyici | Yapılmadı | Donanım yok; macOS/Windows onayı hareket/dokunuşa düşer (daha zayıf, doğrulanmadı) |
 | DryRun/Guide kipleri (Faz 5) | Alınmadı | Vyra'nın kullanım biçiminde karşılığı yok |

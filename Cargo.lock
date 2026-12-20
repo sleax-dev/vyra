@@ -4631,7 +4631,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-app"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "gdk",
  "gdkwayland-sys",
@@ -4657,7 +4657,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-audio"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -4665,7 +4665,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-body"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "atspi",
  "evdev",
@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-bridge"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "serde",
@@ -4691,7 +4691,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
@@ -4703,7 +4703,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-mcp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -4717,7 +4717,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-setup"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "hex",
@@ -4730,7 +4730,7 @@ dependencies = [
 
 [[package]]
 name = "vyra-stt"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "hound",

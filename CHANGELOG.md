@@ -2,7 +2,7 @@
 
 All notable changes to **Vyra** are documented in this file.
 
-## [Unreleased]
+## [0.2.1] — 2026-12-20
 
 ### Security
 - **No spoken text in the system journal:** the generated `vyra.service` no longer sets `VYRA_LOG=1`. That flag printed every heard sentence, skipped fragment and pre-executed command to stderr, which systemd stores in the user journal, and "Clear history" does not remove it. Diagnostics are still available on demand (`VYRA_LOG=1 vyra-app`). Existing installs keep their old unit: delete the `Environment=VYRA_LOG=1` line from `~/.config/systemd/user/vyra.service`, then `systemctl --user daemon-reload` and restart the service. (Toggling autostart in Settings also works but rewrites the whole unit.)

@@ -1,5 +1,9 @@
 # Roadmap
 
+## Released — `v0.2.1`
+
+- Pill no longer swallows clicks around itself and collapses back to idle (Linux), spoken text no longer reaches the system journal, `0700` data directory, `readOnlyHint` on side-effect-free MCP tools (see CHANGELOG)
+
 ## Released — `v0.2.0`
 
 - Physical-click approval for shutdown/reboot, hash-confirmed installer scripts, single-writer lock, repeat/progress guards, Stop that interrupts in-flight typing, microphone auto-recovery, pill hidden from AI screenshots, `vyra-mcp doctor` (see CHANGELOG)
@@ -17,6 +21,11 @@
 - 22 serialized MCP desktop tools (`vyra-mcp`) + Dynamic Island glass pill + multi-monitor visual map
 
 ## Next Milestones (`v0.3`)
+
+- [ ] **Code-level gate for destructive actions** (today only `shutdown`/`reboot` are enforced in code; the rest relies on the system prompt). Scope follows the owner's rule: gate permanent deletion (Shift+Delete, `rm`/`shred`/`del` typed into a terminal, "delete permanently" labels), payments/purchases and sudo/password prompts; do **not** gate sending messages or Enter. Needs the confirmation card generalized: the pending request must carry the action and the MCP call must block, then resume or fail after the decision
+- [ ] `vyra-mcp` unit tests for the safety guards: key blocklist, coordinate bounds, input blocked while a confirmation is pending, repeat-guard key, read-only tool set
+- [ ] `dry_run` / `guide` execution modes and a `connect` / `disconnect` command
+- [ ] Hand-test of the approval card with a real physical click (cannot be automated), then macOS/Windows hardware checks
 
 - [ ] Keep splitting `crates/vyra-app/src/main.rs` (wizard and memory commands are out; tray, overlay/FX and `dispatch_voice` remain), pure moves only
 
