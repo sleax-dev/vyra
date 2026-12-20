@@ -91,6 +91,19 @@ pub fn plan_glide(from: (i32, i32), to: (i32, i32), speed_mode: &str) -> (Vec<(i
 }
 
 /// Fiziksel fare hareketini veya tıklamasını (Vyra'nın kendi sanal faresini dışlayarak) tüm platformlarda pasif izler.
+/// Fiziksel **sol tıklama basışını** izler (hareket sayılmaz); izlenen aygıt sayısını döndürür.
+/// Yalnız Linux'ta uygulanır (sanal aygıtları `BUS_VIRTUAL` ile dışlar); diğer platformlarda `0` döner ve
+/// çağıran `watch_user_mouse` ile yetinir.
+pub fn watch_user_press(on_press: impl Fn() + Send + Sync + 'static) -> usize {
+    #[cfg(target_os = "linux")]
+    return linux::watch_user_press(on_press);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = on_press;
+        0
+    }
+}
+
 /// Kullanıcı elini fareye koyduğunda `on_touch` çağrılır.
 pub fn watch_user_mouse(on_touch: impl Fn() + Send + Sync + 'static) {
     #[cfg(target_os = "linux")]

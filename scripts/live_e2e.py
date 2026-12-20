@@ -62,11 +62,13 @@ ok(not err, "ctrl+s: " + t[:70])
 time.sleep(0.8)
 ok(open(path).read().strip() == "merhaba vyra", "dosya içeriği tam olarak yazılan metin: " + repr(open(path).read()))
 
-# Gözlem kimliği ve since
-err, t = tool("screenshot")
+# Gözlem kimliği ve since (KWrite'ın bulunduğu monitör: parmak izi odak penceresinin bölgesinden alınır)
+mon = focused().split("ekran: ")[1].split(" ")[0].strip() if "ekran: " in focused() else None
+shot = (lambda **k: tool("screenshot", monitor=mon, **k)) if mon else (lambda **k: tool("screenshot", **k))
+err, t = shot()
 ok(not err and "gözlem=" in t, "screenshot gözlem kimliği verdi")
 obs = t.split("gözlem=")[1].split(" ")[0]
-err, t = tool("screenshot", since=obs)
+err, t = shot(since=obs)
 ok(not err and ("DEĞİŞMEDİ" in t or "gözlem=" in t), "since ile ikinci görüntü: " + ("değişmedi" if "DEĞİŞMEDİ" in t else "ekran değişmiş (saat/animasyon olabilir)"))
 
 # İlerleme koruması: ekranı değiştirmeyen 3 eylemden sonra uyarı.
@@ -75,7 +77,7 @@ cur = obs
 for i in range(9):
     ok(fname in focused(), f"Escape öncesi odak KWrite ({i+1})")
     tool("key", combo="Escape")
-    err, t = tool("screenshot", since=cur)
+    err, t = shot(since=cur)
     if "gözlem=" in t: cur = t.split("gözlem=")[1].split(" ")[0]
     stuck = stuck or "İLERLEME YOK" in t
     print("  döngü", i + 1, t[:60].replace("\n", " "), flush=True)

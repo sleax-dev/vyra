@@ -112,19 +112,33 @@ impl LinuxBody {
     fn press(&self, codes: &[KeyCode], mods: &[KeyCode]) -> BodyResult<()> {
         let prof = speed_profile();
         let mut d = self.kbd.lock_safe();
-        for m in mods {
-            io(d.emit(&[*KeyEvent::new(*m, 1)]))?;
-        }
-        for c in codes {
-            io(d.emit(&[*KeyEvent::new(*c, 1)]))?;
-            sleep(Duration::from_millis(prof.key_hold_ms));
-            io(d.emit(&[*KeyEvent::new(*c, 0)]))?;
-        }
-        for m in mods.iter().rev() {
-            io(d.emit(&[*KeyEvent::new(*m, 0)]))?;
+        // Basılı tuşlar izlenir: yarıda hata olursa hepsi bırakılır (modifier takılı kalmasın).
+        let mut held: Vec<KeyCode> = Vec::new();
+        let run = (|| -> BodyResult<()> {
+            for m in mods {
+                io(d.emit(&[*KeyEvent::new(*m, 1)]))?;
+                held.push(*m);
+            }
+            for c in codes {
+                io(d.emit(&[*KeyEvent::new(*c, 1)]))?;
+                held.push(*c);
+                sleep(Duration::from_millis(prof.key_hold_ms));
+                io(d.emit(&[*KeyEvent::new(*c, 0)]))?;
+                held.pop();
+            }
+            for m in mods.iter().rev() {
+                io(d.emit(&[*KeyEvent::new(*m, 0)]))?;
+                held.pop();
+            }
+            Ok(())
+        })();
+        if run.is_err() {
+            for k in release_order(&held) {
+                let _ = d.emit(&[*KeyEvent::new(k, 0)]);
+            }
         }
         sleep(Duration::from_millis(prof.key_gap_ms));
-        Ok(())
+        run
     }
 
     /// Yalnız imleci taşır (tıklamaz); geliştirme ve test için.
@@ -450,6 +464,44 @@ pub fn watch_user_mouse(on_touch: impl Fn() + Send + Sync + 'static) {
     if watched > 0 && std::env::var_os("VYRA_LOG").is_some() {
         eprintln!("[vyra] fiziksel fare dokunuş izleyici etkin ({watched} fare)");
     }
+}
+
+/// Fiziksel bir cihazda **sol düğmeye basılışını** (fare ya da dokunmatik yüzey tıklaması) izler; hareket sayılmaz.
+/// Onay kartı bunu kullanır. Sanal aygıtlar (`BUS_VIRTUAL`: uinput/ydotool/başka araçlar) ve Vyra'nın kendi
+/// `vyra-*` aygıtları dışlanır; böylece yazılımla üretilen tıklama basış sayılmaz. İzlenen aygıt sayısını döndürür.
+pub fn watch_user_press(on_press: impl Fn() + Send + Sync + 'static) -> usize {
+    let cb = std::sync::Arc::new(on_press);
+    let mut watched = 0usize;
+    for (_path, mut dev) in evdev::enumerate() {
+        let name = dev.name().unwrap_or("").to_lowercase();
+        let virtual_bus = dev.input_id().bus_type() == evdev::BusType::BUS_VIRTUAL;
+        let has_left = dev
+            .supported_keys()
+            .is_some_and(|k| k.contains(KeyCode::BTN_LEFT));
+        if virtual_bus || name.starts_with("vyra-") || name.contains("ydotoold") || !has_left {
+            continue;
+        }
+        watched += 1;
+        let cb = cb.clone();
+        std::thread::spawn(move || {
+            while let Ok(events) = dev.fetch_events() {
+                for ev in events {
+                    if matches!(
+                        ev.destructure(),
+                        evdev::EventSummary::Key(_, KeyCode::BTN_LEFT, 1)
+                    ) {
+                        cb();
+                    }
+                }
+            }
+        });
+    }
+    watched
+}
+
+/// Yarıda kalan bir basışta bırakılacak tuşlar: basılış sırasının tersi (önce tuş, sonra modifier).
+fn release_order(held: &[KeyCode]) -> Vec<KeyCode> {
+    held.iter().rev().copied().collect()
 }
 
 /// Düzen: VYRA_KB_LAYOUT, KDE (`kxkbrc`), `XKB_DEFAULT_LAYOUT`, yoksa `us`.
@@ -819,23 +871,29 @@ impl Body for LinuxBody {
         }
         sleep(Duration::from_millis(prof.pre_click_ms));
         let steps = if fx { 16 } else { 10 };
-        let mut aborted = false;
-        for (x, y) in crate::glide_points(from, to, steps) {
-            if fx && vyra_core::cursor_fx::yielded_since(t0) {
-                aborted = true;
-                break;
+        // Düğme basılıyken hata olsa da mutlaka bırakılır (takılı sürükleme kalmasın).
+        let moved = (|| -> BodyResult<bool> {
+            let mut aborted = false;
+            for (x, y) in crate::glide_points(from, to, steps) {
+                if vyra_core::cursor_fx::yielded_since(t0) {
+                    aborted = true;
+                    break;
+                }
+                self.move_raw(x, y)?;
+                if fx {
+                    vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Drag { x, y });
+                }
+                sleep(Duration::from_millis(prof.drag_step_ms));
             }
-            self.move_raw(x, y)?;
-            if fx {
-                vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Drag { x, y });
-            }
-            sleep(Duration::from_millis(prof.drag_step_ms));
-        }
-        sleep(Duration::from_millis(prof.pre_click_ms));
-        {
+            sleep(Duration::from_millis(prof.pre_click_ms));
+            Ok(aborted)
+        })();
+        let up = {
             let mut d = self.ptr.lock_safe();
-            io(d.emit(&[*KeyEvent::new(KeyCode::BTN_LEFT, 0)]))?;
-        }
+            io(d.emit(&[*KeyEvent::new(KeyCode::BTN_LEFT, 0)]))
+        };
+        let aborted = moved?;
+        up?;
         if aborted {
             return Err("Kullanıcı fareye dokundu; sürükleme durduruldu.".into());
         }
@@ -936,5 +994,23 @@ mod tests {
         assert_eq!(named_key("a"), Some(KeyCode::KEY_A));
         assert_eq!(named_key("f5"), Some(KeyCode::KEY_F5));
         assert_eq!(named_key("yokboyletus"), None);
+    }
+
+    #[test]
+    fn yarida_kalan_basista_tuslar_ters_sirayla_birakilir() {
+        let held = [
+            KeyCode::KEY_LEFTCTRL,
+            KeyCode::KEY_LEFTSHIFT,
+            KeyCode::KEY_T,
+        ];
+        assert_eq!(
+            release_order(&held),
+            vec![
+                KeyCode::KEY_T,
+                KeyCode::KEY_LEFTSHIFT,
+                KeyCode::KEY_LEFTCTRL
+            ]
+        );
+        assert!(release_order(&[]).is_empty());
     }
 }

@@ -15,6 +15,8 @@ const BUS: &str = "app.vyra.desktop.Pill";
 const SCRIPT_TMPL: &str = r#"
 const TARGET_MON = __TARGET_MONITOR__;
 const PRIMARY_MON = __PRIMARY_MONITOR__;
+// Vyra'nın kendi paneli yapay zekânın gördüğü ekran görüntüsünde yer almasın (DeskDive `capture_excluded`).
+const EXCLUDE_CAPTURE = __EXCLUDE_CAPTURE__;
 let wantFocus = 0, last = workspace.activeWindow || null;
 const pills = [];
 const isPill = (w) => w && w.normalWindow && w.caption === "Vyra" && String(w.resourceClass).toLowerCase().indexOf("vyra") >= 0 && w.frameGeometry.width < 600;
@@ -105,10 +107,12 @@ function pin(w) {
     w.keepAbove = true;
     w.skipTaskbar = true; w.skipSwitcher = true; w.skipPager = true;
     w.noBorder = true;
+    if (EXCLUDE_CAPTURE) w.excludeFromCapture = true;
     if (last && workspace.activeWindow === w) workspace.activeWindow = last;
     return;
   }
   if (!isPill(w)) { trackWin(w); sendWindows(); return; }
+  if (EXCLUDE_CAPTURE) w.excludeFromCapture = true;
   w.keepAbove = true;
   w.skipTaskbar = true; w.skipSwitcher = true; w.skipPager = true;
   const p = { w: w, moved: false, busy: false, out: "" };
@@ -218,6 +222,15 @@ fn build_script() -> String {
     SCRIPT_TMPL
         .replace("__TARGET_MONITOR__", &mon)
         .replace("__PRIMARY_MONITOR__", &primary)
+        .replace(
+            "__EXCLUDE_CAPTURE__",
+            if exclude_capture() { "true" } else { "false" },
+        )
+}
+
+/// Panel ekran görüntüsünden dışlanır; hata ayıklarken `VYRA_SHOW_IN_CAPTURE=1` ile görünür kılınabilir.
+fn exclude_capture() -> bool {
+    std::env::var_os("VYRA_SHOW_IN_CAPTURE").is_none()
 }
 
 /// Betiği yükler (önceki kalıntıyı önce kaldırır). Arayüzü bekletmez.
@@ -255,6 +268,7 @@ pub fn position_overlay(x: i32, y: i32, w: i32, h: i32) {
     if !kde() {
         return;
     }
+    let excl = exclude_capture();
     let js = format!(
         "const ws = workspace.windowList();\n\
          for (let i = 0; i < ws.length; i++) {{\n\
@@ -263,6 +277,7 @@ pub fn position_overlay(x: i32, y: i32, w: i32, h: i32) {
              win.keepAbove = true;\n\
              win.skipTaskbar = true; win.skipSwitcher = true; win.skipPager = true;\n\
              win.noBorder = true;\n\
+             win.excludeFromCapture = {excl};\n\
              win.frameGeometry = {{ x: {x}, y: {y}, width: {w}, height: {h} }};\n\
              const fg = win.frameGeometry;\n\
              callDBus('app.vyra.desktop.Pill', '/app/vyra/Pill', 'app.vyra.Pill', 'OverlayOrigin', Math.round(fg.x), Math.round(fg.y));\n\

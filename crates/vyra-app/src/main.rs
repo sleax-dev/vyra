@@ -1486,6 +1486,8 @@ pub fn stop_all_with_label(app: &tauri::AppHandle, label: &str) {
         a.cancel();
     }
     vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Done);
+    // Çalışmakta olan MCP eylemleri (yazma, sürükleme) de dursun: dosya tabanlı damga süreçler arası görünür.
+    vyra_core::cursor_fx::trigger_yield();
     let _ = app.emit("pill-state", json!({"state": "idle", "label": label}));
 }
 
@@ -2036,6 +2038,11 @@ fn main() {
                         stop_all_with_label(&h, "Kontrol sende");
                     }
                 });
+            }
+            // Onay kartı için fiziksel tıklama basışı (Linux). İzlenen aygıt yoksa kart onaylanamaz (güvenli taraf).
+            let pressing = vyra_body::watch_user_press(confirm_card::note_physical_press);
+            if cfg!(target_os = "linux") && pressing == 0 {
+                eprintln!("[vyra] fiziksel fare izleyicisi başlamadı (/dev/input erişimi?): onay kartı onaylanamaz");
             }
             confirm_card::start(app.handle().clone());
             kwin::pin();

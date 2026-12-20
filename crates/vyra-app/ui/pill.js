@@ -31,7 +31,7 @@ function render() {
   document.body.classList.toggle("mic-off", !st.voice);
   document.body.classList.toggle("error", st.err);
   $("iname").textContent = st.voice && st.muted ? "Sessiz" : "Vyra";
-  hint.textContent = st.muted ? "Sessiz" : st.speech ? "Duyuyorum" : "Dinliyorum";
+  hint.textContent = st.recover ? "Mikrofon yeniden bağlanıyor…" : st.muted ? "Sessiz" : st.speech ? "Duyuyorum" : "Dinliyorum";
   $("mute").setAttribute("aria-pressed", st.muted);
   setIcon($("mute"), st.muted ? "i-mic-off" : "i-mic");
   const showReply = m !== "work" && st.text && (!st.seen || hovering);
@@ -260,7 +260,7 @@ async function answer(approve) {
   catch (err) { if (approve) { show(String(err), true); } st.ask = approve ? st.ask : null; }
   render();
 }
-$("allow").onclick = () => answer(true);
+$("allow").onclick = (e) => { if (e.detail === 0) return; answer(true); };   // klavye/programatik etkinleştirme (detail=0) onaylamaz
 $("deny").onclick = () => answer(false);
 $("close").onclick = () => invoke("hide_pill");
 
@@ -326,7 +326,9 @@ listen("pill-tint", ({ payload: { r, g, b, under: u } }) => {
 listen("voice-state", (e) => {
   st.voice = e.payload.on; st.muted = e.payload.muted;
   if (!st.voice) { st.speech = false; level = 0; hist.fill(0); } else wake();
+  st.recover = e.payload.why === "recovering";
   if (e.payload.why === "idle") show("Uzun süre ses gelmedi, mikrofonu kapattım.");
+  if (e.payload.why === "lost") show("Mikrofon bağlantısı koptu ve yeniden bağlanamadı. Mikrofonu takıp sesi yeniden başlat.", true);
   render();
 });
 listen("mic-level", (e) => { level = Math.max(level, e.payload); });

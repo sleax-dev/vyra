@@ -278,6 +278,17 @@ pub enum Agent {
     Claude(claude::ClaudeStream),
 }
 
+/// Tek bir ajan turunun üst sınırı. Uzun görevler için geniş tutulur; amaç yalnız takılmayı kesmek.
+pub const TURN_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// `fut` süre içinde biterse `Some(sonuç)`, aksi halde `None` (gelecek bırakılır).
+async fn with_deadline<T>(
+    limit: std::time::Duration,
+    fut: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    tokio::time::timeout(limit, fut).await.ok()
+}
+
 impl Agent {
     pub fn alive(&self) -> bool {
         match self {
@@ -286,10 +297,23 @@ impl Agent {
         }
     }
 
+    /// Bir tur en çok `TURN_LIMIT` sürer; takılırsa ajan durdurulur ve hata döner (panel sonsuza dek "çalışıyor" kalmaz).
     pub async fn prompt(&self, text: &str) -> Result<String> {
-        match self {
-            Agent::Acp(b) => b.prompt(text).await,
-            Agent::Claude(c) => c.prompt(text).await,
+        let turn = async {
+            match self {
+                Agent::Acp(b) => b.prompt(text).await,
+                Agent::Claude(c) => c.prompt(text).await,
+            }
+        };
+        match with_deadline(TURN_LIMIT, turn).await {
+            Some(r) => r,
+            None => {
+                self.cancel();
+                Err(anyhow::anyhow!(
+                    "Yanıt {} dakikada gelmedi; işlem durduruldu. Tekrar dene.",
+                    TURN_LIMIT.as_secs() / 60
+                ))
+            }
         }
     }
 
@@ -461,5 +485,17 @@ for line in sys.stdin:
         assert!(Bridge::start(&["vyra-yok-boyle-bir-ajan"], "/tmp", &mcp)
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn tur_suresi_asilirsa_vazgecer_yoksa_sonucu_doner() {
+        let kisa = with_deadline(Duration::from_millis(30), async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            1
+        })
+        .await;
+        assert_eq!(kisa, None, "takılan tur kesilmeli");
+        let hizli = with_deadline(Duration::from_secs(5), async { 7 }).await;
+        assert_eq!(hizli, Some(7));
     }
 }

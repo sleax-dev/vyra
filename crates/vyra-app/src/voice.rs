@@ -150,13 +150,61 @@ fn pick_model(s: &Settings) -> Option<&'static models::Model> {
 pub struct Session {
     stop: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
-    _listener: vyra_audio::Listener,
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
     }
+}
+
+/// Mikrofondan bu süre boyunca hiç parça gelmezse aygıt kayıp sayılır (cpal sessizlikte de sürekli örnek verir).
+const MIC_STALL: Duration = Duration::from_secs(3);
+/// Yeniden bağlanma denemeleri arasındaki bekleme (sn): Sağlıklı → Toparlanıyor → Kayıp.
+const MIC_RETRY_SECS: [u64; 3] = [1, 2, 4];
+
+/// Son parçadan beri `MIC_STALL` geçtiyse mikrofon takılmış ya da gitmiştir.
+fn mic_stalled(last_chunk: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(last_chunk) >= MIC_STALL
+}
+
+/// Mikrofonu yeniden açar (artan bekleme); `stop` gelirse ya da hepsi başarısız olursa `None`.
+fn reopen_mic(
+    mic: Option<&str>,
+    stop: &AtomicBool,
+) -> Option<(vyra_audio::Listener, mpsc::Receiver<Vec<f32>>)> {
+    for secs in MIC_RETRY_SECS {
+        std::thread::sleep(Duration::from_secs(secs));
+        if stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        if let Ok(pair) = vyra_audio::listen(mic) {
+            return Some(pair);
+        }
+    }
+    None
+}
+
+/// Aygıt kaybında: durumu "toparlanıyor" yapar, yeniden açmayı dener; olmazsa oturumu kapatıp kullanıcıya söyler.
+fn recover_mic(
+    app: &AppHandle,
+    mic: Option<&str>,
+    stop: &Arc<AtomicBool>,
+    muted: &Arc<AtomicBool>,
+) -> Option<(vyra_audio::Listener, mpsc::Receiver<Vec<f32>>)> {
+    eprintln!("[vyra] mikrofon akışı kesildi; yeniden bağlanılıyor");
+    emit_voice(app, true, muted.load(Ordering::SeqCst), "recovering");
+    if let Some(pair) = reopen_mic(mic, stop) {
+        eprintln!("[vyra] mikrofon yeniden bağlandı");
+        emit_voice(app, true, muted.load(Ordering::SeqCst), "start");
+        return Some(pair);
+    }
+    if !stop.load(Ordering::SeqCst) {
+        eprintln!("[vyra] mikrofon yeniden bağlanamadı; sesli oturum kapatıldı");
+        app.state::<App>().voice.lock_safe().take();
+        emit_voice(app, false, false, "lost");
+    }
+    None
 }
 
 fn emit_voice(app: &AppHandle, on: bool, muted: bool, why: &str) {
@@ -1133,14 +1181,42 @@ pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
         std::thread::spawn(move || assemble(a, mrx, s2, model, l2));
     }
     let (a, s2, m2) = (app.clone(), stop.clone(), muted.clone());
+    let mic = settings.mic.clone();
     std::thread::spawn(move || {
+        // Dinleyici bu iş parçacığına aittir: aygıt kaybolursa burada yeniden açılır.
+        let (mut listener, mut rx) = (listener, rx);
         let mut vad = Vad::new();
         let (mut tick, mut last_active, mut was_muted) = (0u32, Instant::now(), false);
+        let mut last_chunk = Instant::now();
         while !s2.load(Ordering::SeqCst) {
             let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(c) => c,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-                Err(_) => break,
+                Ok(c) => {
+                    last_chunk = Instant::now();
+                    c
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if !listener.is_lost() && !mic_stalled(last_chunk, Instant::now()) {
+                        continue;
+                    }
+                    match recover_mic(&a, mic.as_deref(), &s2, &m2) {
+                        Some((l, r)) => {
+                            (listener, rx) = (l, r);
+                            vad = Vad::new();
+                            last_chunk = Instant::now();
+                            continue;
+                        }
+                        None => break,
+                    }
+                }
+                Err(_) => match recover_mic(&a, mic.as_deref(), &s2, &m2) {
+                    Some((l, r)) => {
+                        (listener, rx) = (l, r);
+                        vad = Vad::new();
+                        last_chunk = Instant::now();
+                        continue;
+                    }
+                    None => break,
+                },
             };
             if m2.load(Ordering::SeqCst) {
                 if !was_muted {
@@ -1190,11 +1266,7 @@ pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
             }
         }
     });
-    *st.voice.lock_safe() = Some(Session {
-        stop,
-        muted,
-        _listener: listener,
-    });
+    *st.voice.lock_safe() = Some(Session { stop, muted });
     emit_voice(&app, true, false, "start");
     Ok(())
 }
@@ -1469,5 +1541,17 @@ mod tests {
         assert_eq!(grace(&["Google'ı aç.".to_string()]).as_millis(), 200);
         assert_eq!(grace(&["Videoyu durdur".to_string()]).as_millis(), 200);
         assert_eq!(grace(&["Google'ı aç ve".to_string()]).as_millis(), 1300);
+    }
+
+    #[test]
+    fn mikrofon_takilmasi_esikte_kayip_sayilir() {
+        let t0 = Instant::now();
+        assert!(!mic_stalled(t0, t0 + Duration::from_millis(2_900)));
+        assert!(mic_stalled(t0, t0 + MIC_STALL));
+        assert!(
+            !mic_stalled(t0 + Duration::from_secs(1), t0),
+            "saat geriye giderse güvenli taraf: kayıp değil"
+        );
+        assert_eq!(MIC_RETRY_SECS, [1, 2, 4], "artan bekleme düzeni");
     }
 }

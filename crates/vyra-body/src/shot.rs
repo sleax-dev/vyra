@@ -434,13 +434,46 @@ fn draw_label(img: &mut image::RgbImage, x0: i32, y0: i32, text: &str, mag: i32)
 /// Ekranın **tolerans payı olan** parmak izi: 32x18 gri küçük resim, her piksel 3 bite indirilip FNV ile
 /// özetlenir. Saat/imleç gibi küçük değişimler aynı izi verir; pencere/sayfa değişimi farklı iz verir.
 pub fn fingerprint(jpeg: &[u8]) -> Option<u64> {
+    fingerprint_in(jpeg, None)
+}
+
+/// `rect` (görüntü pikseli: x, y, w, h) verilirse yalnız o bölgenin izi alınır: hedef pencere dışındaki hareketli
+/// içerik (video, canlı terminal) ilerleme korumasını kör etmesin.
+pub fn fingerprint_in(jpeg: &[u8], rect: Option<(u32, u32, u32, u32)>) -> Option<u64> {
     let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).ok()?;
-    let g = image::imageops::resize(&img.to_luma8(), 32, 18, FilterType::Triangle);
+    let mut luma = img.to_luma8();
+    if let Some((x, y, w, h)) = rect {
+        luma = image::imageops::crop_imm(&luma, x, y, w, h).to_image();
+    }
+    let g = image::imageops::resize(&luma, 32, 18, FilterType::Triangle);
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for p in g.pixels() {
         h = (h ^ u64::from(p.0[0] >> 5)).wrapping_mul(0x0100_0000_01b3);
     }
     Some(h)
+}
+
+/// Küresel piksel cinsinden pencere (x, y, w, h) kutusunu görüntü pikseline çevirir (`origin`: görüntünün küresel
+/// sol-üstü, `scale`: görüntü pikseli başına küresel piksel). Görüntüyle yeterince kesişmiyorsa `None`.
+pub fn window_rect_in_shot(
+    win: (i32, i32, i32, i32),
+    origin: (i32, i32),
+    scale: f64,
+    img: (u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    if scale <= 0.0 {
+        return None;
+    }
+    let to_img = |v: i32, o: i32| ((v - o) as f64 / scale).round() as i64;
+    let (x0, y0) = (to_img(win.0, origin.0), to_img(win.1, origin.1));
+    let (x1, y1) = (
+        to_img(win.0 + win.2, origin.0),
+        to_img(win.1 + win.3, origin.1),
+    );
+    let (x0, y0) = (x0.clamp(0, img.0 as i64), y0.clamp(0, img.1 as i64));
+    let (x1, y1) = (x1.clamp(0, img.0 as i64), y1.clamp(0, img.1 as i64));
+    let (w, h) = (x1 - x0, y1 - y0);
+    (w >= 64 && h >= 64).then_some((x0 as u32, y0 as u32, w as u32, h as u32))
 }
 
 #[cfg(test)]
@@ -535,5 +568,56 @@ mod tests {
             "yerleşim değişince iz değişir"
         );
         assert_eq!(fingerprint(b"jpeg degil"), None);
+    }
+
+    #[test]
+    fn pencere_kutusu_goruntu_pikseline_cevrilir_ve_kirpilir() {
+        // 1920x1080 monitör, küresel (1080,0)'dan başlıyor, görüntü yarı ölçekli (scale=2).
+        let r = window_rect_in_shot((1080 + 200, 100, 800, 600), (1080, 0), 2.0, (960, 540));
+        assert_eq!(r, Some((100, 50, 400, 300)));
+        // Görüntü dışına taşan kısım kırpılır.
+        let r = window_rect_in_shot((1080 + 1600, 800, 800, 600), (1080, 0), 2.0, (960, 540));
+        assert_eq!(r, Some((800, 400, 160, 140)));
+        // Başka monitördeki ya da çok küçük pencere: bölge yok (tüm görüntü kullanılır).
+        assert_eq!(
+            window_rect_in_shot((0, 0, 500, 500), (1080, 0), 2.0, (960, 540)),
+            None
+        );
+        assert_eq!(
+            window_rect_in_shot((1080, 0, 40, 40), (1080, 0), 2.0, (960, 540)),
+            None
+        );
+        assert_eq!(
+            window_rect_in_shot((1080, 0, 500, 500), (1080, 0), 0.0, (960, 540)),
+            None
+        );
+    }
+
+    #[test]
+    fn bolgesel_parmak_izi_bolge_disindaki_hareketi_gormez() {
+        let enc = |f: &dyn Fn(u32, u32) -> u8| {
+            let img = image::GrayImage::from_fn(320, 180, |x, y| image::Luma([f(x, y)]));
+            let mut out = Vec::new();
+            JpegEncoder::new_with_quality(&mut out, 90)
+                .encode_image(&image::DynamicImage::ImageLuma8(img))
+                .unwrap();
+            out
+        };
+        let sol = |x: u32| if x < 160 { 40u8 } else { 200u8 };
+        let a = enc(&|x, y| {
+            if x >= 160 {
+                200 - (y / 20) as u8 * 20
+            } else {
+                sol(x)
+            }
+        });
+        let b = enc(&|x, _| sol(x)); // yalnız sağ yarı farklı
+        let region = Some((0, 0, 150, 180)); // sol yarı
+        assert_eq!(fingerprint_in(&a, region), fingerprint_in(&b, region));
+        assert_ne!(
+            fingerprint(&a),
+            fingerprint(&b),
+            "tüm görüntüde fark görünür"
+        );
     }
 }

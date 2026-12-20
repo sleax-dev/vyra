@@ -133,6 +133,15 @@ pub fn input_devices() -> Vec<String> {
 pub struct Listener {
     stop: mpsc::Sender<()>,
     join: Option<JoinHandle<()>>,
+    /// Akış hata geri çağrısı (aygıt çıkarıldı, ses sunucusu yeniden başladı...) çalıştı mı.
+    lost: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Listener {
+    /// Akış hata bildirdiyse `true`: aygıt gitmiştir, yeniden açmak gerekir.
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
 
 impl Drop for Listener {
@@ -153,6 +162,8 @@ pub fn listen(device: Option<&str>) -> Result<(Listener, mpsc::Receiver<Vec<f32>
     let (stop, stop_rx) = mpsc::channel::<()>();
     let (tx, rx) = mpsc::channel::<Vec<f32>>();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
+    let lost: Arc<std::sync::atomic::AtomicBool> = Default::default();
+    let lost2 = lost.clone();
     let join = std::thread::spawn(move || {
         let setup = (|| -> Result<cpal::Stream> {
             let host = cpal::default_host();
@@ -178,7 +189,13 @@ pub fn listen(device: Option<&str>) -> Result<(Listener, mpsc::Receiver<Vec<f32>
                     let _ = tx.send(v);
                 }
             };
-            let err = |e| eprintln!("ses akışı hatası: {e}");
+            let lost_cb = lost2.clone();
+            // Kopan akış poll döngüsünde aynı hatayı saniyede binlerce kez verir: yalnız ilkini yaz.
+            let err = move |e| {
+                if !lost_cb.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    eprintln!("ses akışı hatası: {e}");
+                }
+            };
             let stream = match fmt {
                 SampleFormat::F32 => dev.build_input_stream(
                     cfg.config(),
@@ -223,6 +240,7 @@ pub fn listen(device: Option<&str>) -> Result<(Listener, mpsc::Receiver<Vec<f32>
         Listener {
             stop,
             join: Some(join),
+            lost,
         },
         rx,
     ))

@@ -543,12 +543,15 @@ fn clipboard_read() -> Result<String, String> {
 struct Acting {
     _order: tokio::sync::OwnedMutexGuard<()>,
     _claim: Option<vyra_core::guard::DesktopClaim>,
+    /// Çağrının başladığı an (ms): bundan sonra kullanıcı durdurduysa eylem yarıda kesilir.
+    started: u64,
 }
 
 /// Başka bir Vyra istemcisi masaüstünü sürüyorsa en çok bu kadar bekler.
 const CLAIM_WAIT: Duration = Duration::from_secs(8);
 
 /// Aynı eylem art arda tekrarlandığında modele dönen mesaj.
+const STOPPED_MSG: &str = "DURDURULDU: kullanıcı Durdur'a bastı ya da kontrolü aldı; eylem yapılmadı. Kullanıcı yeni bir istek verene kadar devam etme.";
 const PROGRESS_MSG: &str = "İLERLEME YOK: son 3 eylemden sonra ekran hiç değişmedi. Aynı yöntemi sürdürme; başka bir hedef, `snapshot` ya da farklı bir yol dene; çözemezsen kullanıcıya söyle.";
 const REPEAT_MSG: &str = "TEKRAR ENGELLENDİ: aynı eylem art arda 4 kez denendi ve sonuç vermedi. Aynı şeyi bir daha deneme; önce `snapshot`/`screenshot` ile durumu yeniden oku, farklı bir hedef ya da yöntem seç; çözemezsen kullanıcıya söyle.";
 
@@ -584,6 +587,7 @@ impl Vyra {
     /// Süreç içi sırayı ve süreçler arası tek yazıcı kilidini alır. Kilit dosyası açılamazsa
     /// (yazılamaz dizin) eylemler engellenmez, yalnız süreç içi sıra uygulanır.
     async fn act(&self) -> Result<Acting, String> {
+        let started = vyra_core::cursor_fx::mark_action_start();
         let order = self.action_lock.clone().lock_owned().await;
         // Kullanıcının onay kartı açıkken model karta kendisi tıklayamasın (fiziksel onay kapısı).
         if vyra_core::confirm::pending().is_some() {
@@ -594,10 +598,15 @@ impl Vyra {
         loop {
             match vyra_core::guard::DesktopClaim::try_acquire(&dir) {
                 Ok(claim) => {
+                    // Kilit beklerken kullanıcı Durdur'a bastıysa hiç başlama.
+                    if vyra_core::cursor_fx::yielded_since(started) {
+                        return Err(STOPPED_MSG.into());
+                    }
                     return Ok(Acting {
                         _order: order,
                         _claim: Some(claim),
-                    })
+                        started,
+                    });
                 }
                 Err(vyra_core::guard::ClaimError::Busy(_)) => {
                     if tokio::time::Instant::now() >= deadline {
@@ -610,6 +619,7 @@ impl Vyra {
                     return Ok(Acting {
                         _order: order,
                         _claim: None,
+                        started,
                     });
                 }
             }
@@ -837,10 +847,25 @@ impl Vyra {
                     self.saw();
                     // Gözlem kimliği: tolerans payı olan ekran parmak izi. Aynıysa görüntü yeniden gönderilmez;
                     // eylemlerden sonra da aynıysa model takılmıştır (ilerleme koruması).
+                    // Odaktaki pencere bu görüntüdeyse yalnız onun bölgesi izlenir: başka yerdeki video ya da canlı
+                    // terminal eylemin etkisini gizlemesin.
+                    let active = vyra_core::focus::read_windows()
+                        .into_iter()
+                        .find(|w| w.active && !w.minimized);
                     let fps: Option<Vec<u64>> = tokio::task::block_in_place(|| {
                         shots
                             .iter()
-                            .map(|s| vyra_body::shot::fingerprint(&s.jpeg))
+                            .map(|s| {
+                                let rect = active.as_ref().and_then(|w| {
+                                    vyra_body::shot::window_rect_in_shot(
+                                        (w.x, w.y, w.w, w.h),
+                                        s.origin,
+                                        s.scale,
+                                        (s.width, s.height),
+                                    )
+                                });
+                                vyra_body::shot::fingerprint_in(&s.jpeg, rect)
+                            })
                             .collect()
                     });
                     let obs = fps.map(|v| {
@@ -1187,6 +1212,12 @@ impl Vyra {
                 } else {
                     format!("{done} karakter yazıldı, sonra durdum. {e}")
                 }));
+            }
+            if vyra_core::cursor_fx::yielded_since(_g.started) {
+                return Ok(fail(format!(
+                    "{} karakter yazıldı, sonra durdum. {STOPPED_MSG}",
+                    i * 8
+                )));
             }
             let part: String = part.iter().collect();
             if let Err(e) = self.run(move |b| b.type_text(&part)).await {
