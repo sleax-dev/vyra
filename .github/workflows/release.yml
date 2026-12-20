@@ -69,7 +69,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           mkdir -p dist/vyra
-          cp target/release/vyra-app target/release/vyra-mcp LICENSE README.md dist/vyra/
+          cp target/release/vyra-app target/release/vyra-mcp LICENSE NOTICE THIRD_PARTY_LICENSES.md README.md dist/vyra/
           cp assets/vyra.svg crates/vyra-app/icons/icon.png dist/vyra/
           tar -czf "vyra-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" -C dist vyra
 
@@ -78,7 +78,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/vyra | Out-Null
-          Copy-Item target/release/vyra-app.exe, target/release/vyra-mcp.exe, LICENSE, README.md, assets/vyra.svg, crates/vyra-app/icons/icon.png dist/vyra/
+          Copy-Item target/release/vyra-app.exe, target/release/vyra-mcp.exe, LICENSE, NOTICE, THIRD_PARTY_LICENSES.md, README.md, assets/vyra.svg, crates/vyra-app/icons/icon.png dist/vyra/
           Compress-Archive -Path dist/vyra -DestinationPath "vyra-${{ github.ref_name }}-${{ matrix.target }}.zip"
 
       - name: Upload Release Assets

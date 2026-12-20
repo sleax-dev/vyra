@@ -32,6 +32,10 @@ python3 scripts/live_e2e.py
 
 > **No `libclang` installed?** Builds fail inside `whisper-rs-sys` (bindgen). Set `WHISPER_DONT_GENERATE_BINDINGS=1` to use the bundled bindings; `scripts/install-local.sh` does this automatically when libclang is missing.
 
+## Dependencies
+
+There is no Dependabot. Updating is manual: `cargo update` (then the full check list above), `cargo audit` for security advisories (the `Security audit` workflow runs it weekly and when `Cargo.lock` changes), and `python3 scripts/gen_third_party.py` to regenerate `THIRD_PARTY_LICENSES.md` whenever dependencies change. Never bump `dtolnay/rust-toolchain@1.94` in the workflows: that tag *is* the MSRV.
+
 ## Guidelines
 
 - **Stay client-agnostic and cross-platform:** Guard OS-specific dependencies under `[target.'cfg(...)'.dependencies]` in `Cargo.toml` and provide clean implementations across Linux, macOS, and Windows.

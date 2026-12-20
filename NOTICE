@@ -1,0 +1,12 @@
+Vyra
+Copyright 2026 Vyra contributors
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Bundled and downloaded components (full license texts of all Rust crates are in
+THIRD_PARTY_LICENSES.md):
+
+- whisper.cpp / ggml (MIT) — local speech recognition, compiled into vyra-app via the
+  `whisper-rs` crates. https://github.com/ggml-org/whisper.cpp
+- OpenAI Whisper model weights (MIT) — downloaded on first run, SHA-256 verified.
+- Silero VAD (MIT) — voice activity model, downloaded on first run, SHA-256 verified.
+- Tauri (MIT or Apache-2.0) and WebKitGTK / WebView2 / WKWebView — provided by the operating system.
