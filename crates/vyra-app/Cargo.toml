@@ -3,6 +3,7 @@ name = "vyra-app"
 description = "Vyra masaüstü uygulaması: kurulum sihirbazı ve ayarlar"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [build-dependencies]

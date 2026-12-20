@@ -12,6 +12,8 @@ fi
 # Vulkan araçları varsa konuşma tanıma ekran kartında (~10 kat hızlı); yoksa işlemcide.
 FEAT=()
 if command -v glslc >/dev/null && [ -f /usr/include/vulkan/vulkan.h ]; then FEAT=(--features vyra-app/gpu); fi
+# libclang yoksa whisper-rs-sys'in hazır bağlamalarını kullan (bindgen gerekmez).
+if ! ldconfig -p 2>/dev/null | grep -q 'libclang' && [ -z "${LIBCLANG_PATH:-}" ]; then export WHISPER_DONT_GENERATE_BINDINGS=1; fi
 cargo build --release -p vyra-app -p vyra-mcp "${FEAT[@]}"
 mkdir -p "$BIN" "$APPS" "$(dirname "$ICON")"
 install -m755 target/release/vyra-app target/release/vyra-mcp "$BIN/"

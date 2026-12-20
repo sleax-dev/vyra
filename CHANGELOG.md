@@ -2,6 +2,29 @@
 
 All notable changes to **Vyra** are documented in this file.
 
+## [0.2.0] — 2026-12-20
+
+### Security
+- **Physical confirmation gate:** `system(shutdown|reboot)` no longer runs from the MCP server. It writes a 60 s pending request; the app shows a confirmation card and executes only after a physical left-button press on a real device (virtual `uinput` devices are excluded; mouse movement or the keyboard cannot approve). While a card is pending, all MCP input tools are paused, and a model-supplied `confirmed` argument is ignored.
+- **Installer scripts:** the wizard no longer pipes `curl | bash` / `irm | iex`. It downloads the official script to a private file, shows URL, size and SHA-256, and runs that exact file after approval (hash re-verified immediately before running).
+- **ACP permissions:** only a unique `allow_once` / `reject_once` option is selected; ambiguous or `allow_always`-only requests are cancelled.
+- **`kill_app`:** exact process-name matching (no `pkill -f` regex); protection is checked against the matched names; macOS/Windows scripts never embed user text.
+- **Untrusted content:** the system prompt states that screen, clipboard and web text is data, never instructions.
+
+### Added
+- **Single writer across processes** (`runtime.lock`) and a **repeat guard** (4 identical actions in 15 s) and a **progress guard** (3 consecutive actions without a screen change).
+- **Observation ids:** `screenshot` returns a tolerant screen fingerprint; `since=<id>` skips resending an unchanged image.
+- **Stop reaches in-flight actions:** the Stop button, double Esc and mouse takeover now also halt a running `type_text`/drag in the MCP process.
+- **Microphone recovery:** a lost or stalled mic is detected (3 s without audio) and reopened with back-off; the pill shows the state, and a final failure is reported instead of silently listening to nothing.
+- **Turn deadline:** an agent turn that hangs for 10 minutes is interrupted with a clear message.
+- **Own UI excluded from captures:** the pill and overlay are hidden from screenshots the AI sees (`VYRA_SHOW_IN_CAPTURE=1` to debug).
+- `vyra-mcp doctor [--json]`, `scripts/live_e2e.py`, CI (fmt, clippy `-D warnings`, tests, MCP smoke test, MSRV 1.94), `SHA256SUMS` for releases.
+
+### Changed
+- Held keys/buttons are always released if an input sequence fails midway.
+- Poisoned mutexes no longer crash long-lived voice/cursor threads.
+- Whole workspace is `rustfmt`-formatted; minimum supported Rust is 1.94.
+
 ## [0.1.0] — 2026-12-18
 
 ### Added
