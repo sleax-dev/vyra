@@ -2,6 +2,11 @@
 
 All notable changes to **Vyra** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Pill no longer swallows clicks around itself (Linux/Wayland):** the pill window is a fixed 460 px wide (up to 340 px tall) while the idle pill is 132 px, and its transparent part blocked the app underneath (title bars, tabs). The input region now follows the pill's real rounded shape, independent of the glass blur, and is restored after every resize and show. New `scripts/live_pill_click.py` checks corner pass-through, the pill body and a control point.
+
 ## [0.2.0] — 2026-12-20
 
 ### Security

@@ -288,10 +288,10 @@ function setLabel(t) {
 }
 
 /* Gövde rengi: arkadaki üst çubuğun/masaüstünün rengi. Parlak zeminde koyu yazı. */
-/* Cam: pencere arkası bulanıklık (KWin) panelin o anki biçimini her karede izler; biçim durunca durur. */
+/* Panelin o anki biçimi her karede bildirilir (biçim durunca durur): cam bulanıklığı (varsa) ve tıklama bölgesi
+   bu biçimi izler; pencerenin saydam kısmı altındaki uygulamanın tıklamasını yutmaz. */
 let glass = false, trackUntil = 0, lastShape = "";
 function track() {
-  if (!glass) return;
   const go = !trackUntil || performance.now() > trackUntil;
   trackUntil = performance.now() + 900;
   if (!go) return;

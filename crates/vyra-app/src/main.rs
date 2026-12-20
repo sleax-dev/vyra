@@ -2,6 +2,8 @@ use vyra_core::LockExt;
 #[cfg(target_os = "linux")]
 mod blur;
 mod confirm_card;
+#[cfg(target_os = "linux")]
+mod input_region;
 mod installer;
 mod kwin;
 mod memory_cmds;
@@ -344,14 +346,15 @@ fn pill_shape(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64, r: f64) {
         let a = app.clone();
         let _ = app.run_on_main_thread(move || {
             if let Some(win) = a.get_webview_window("pill") {
-                blur::shape(
-                    &win,
+                let g = (
                     x.round() as i32,
                     y.round() as i32,
                     w.round() as i32,
                     h.round() as i32,
                     r.round() as i32,
                 );
+                blur::shape(&win, g.0, g.1, g.2, g.3, g.4);
+                input_region::set(&win, g.0, g.1, g.2, g.3, g.4);
             }
         });
     }
@@ -1610,6 +1613,22 @@ fn main() {
             if let tauri::WindowEvent::CloseRequested { api, .. } = e {
                 api.prevent_close();
                 let _ = w.hide();
+            }
+            // Pill yeniden boyutlanınca GTK girdi bölgesini sıfırlar: şekil kısa bir gecikmeyle geri yüklenir.
+            #[cfg(target_os = "linux")]
+            if w.label() == "pill" && matches!(e, tauri::WindowEvent::Resized(_)) {
+                let app = w.app_handle().clone();
+                std::thread::spawn(move || {
+                    for ms in [30u64, 150] {
+                        std::thread::sleep(std::time::Duration::from_millis(ms));
+                        let a = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Some(win) = a.get_webview_window("pill") {
+                                input_region::reapply(&win);
+                            }
+                        });
+                    }
+                });
             }
         })
         .plugin(tauri_plugin_dialog::init())
