@@ -1,11 +1,11 @@
-//! `vyra-mcp connect|disconnect <istemci> [--yes]`: Vyra'yı bir yapay zekâ istemcisinin MCP listesine ekler/çıkarır.
+//! `vyra-mcp connect|disconnect <istemci|all> [--yes]`: Vyra'yı yapay zekâ istemcilerinin MCP listesine ekler/çıkarır.
 //! Varsayılan yalnız planı gösterir; `--yes` ile uygular. Düz JSON dosyalarında önce yedek alınır ve yalnız
 //! `vyra` anahtarına dokunulur (`vyra_setup::install`); Claude Code'un dosyası çalışırken yeniden yazıldığı için
 //! onun kendi `claude mcp` komutu kullanılır.
 use std::path::{Path, PathBuf};
 use vyra_setup::install::{self, Style};
 
-pub const USAGE: &str = "kullanım: vyra-mcp connect|disconnect <gemini|qwen|opencode|cursor|claude> [--yes]\n       vyra-mcp connect --list\n(--yes olmadan yalnız ne yapılacağı gösterilir)";
+pub const USAGE: &str = "kullanım: vyra-mcp connect|disconnect <antigravity|claude|gemini|qwen|opencode|cursor|all> [--yes]\n       vyra-mcp connect --list\n(--yes olmadan yalnız ne yapılacağı gösterilir)";
 
 enum Target {
     Json(PathBuf, Style),
@@ -16,6 +16,7 @@ enum Target {
 fn target(client: &str, home: &Path) -> Option<Target> {
     let json = |p: &str, s| Some(Target::Json(home.join(p), s));
     match client {
+        "antigravity" | "agy" => json(".gemini/config/mcp_config.json", Style::McpServers),
         "gemini" => json(".gemini/settings.json", Style::McpServers),
         "qwen" => json(".qwen/settings.json", Style::McpServers),
         "cursor" => json(".cursor/mcp.json", Style::McpServers),
@@ -25,7 +26,14 @@ fn target(client: &str, home: &Path) -> Option<Target> {
     }
 }
 
-const CLIENTS: [&str; 5] = ["gemini", "qwen", "opencode", "cursor", "claude"];
+const CLIENTS: [&str; 6] = [
+    "antigravity",
+    "claude",
+    "gemini",
+    "qwen",
+    "opencode",
+    "cursor",
+];
 
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
@@ -43,8 +51,44 @@ fn claude(args: &[&str]) -> Result<(), String> {
     if out.status.success() {
         Ok(())
     } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Err(if !stderr.is_empty() { stderr } else { stdout })
     }
+}
+
+/// Bu istemci makinede kurulu veya yapılandırması mevcut mu? (`connect all` için.)
+fn client_installed(client: &str, home: &Path) -> bool {
+    match client {
+        "antigravity" => {
+            vyra_core::clients::which("agy").is_some()
+                || home.join(".gemini/config/mcp_config.json").is_file()
+        }
+        "claude" => vyra_core::clients::which("claude").is_some(),
+        "gemini" => {
+            vyra_core::clients::which("gemini").is_some()
+                || home.join(".gemini/settings.json").is_file()
+        }
+        "qwen" => {
+            vyra_core::clients::which("qwen").is_some()
+                || home.join(".qwen/settings.json").is_file()
+        }
+        "opencode" => {
+            vyra_core::clients::which("opencode").is_some()
+                || home.join(".config/opencode/opencode.json").is_file()
+        }
+        "cursor" => vyra_core::clients::which("cursor").is_some() || home.join(".cursor").is_dir(),
+        _ => false,
+    }
+}
+
+/// Windows'ta `canonicalize()` `\\?\C:\...` uzatılmış önek döndürür; MCP istemcileri (Node/Electron)
+/// bunu reddedebileceği için temiz normal yola çevirir.
+fn clean_exe_path(raw: &str) -> String {
+    raw.strip_prefix(r"\\?\UNC\")
+        .map(|rest| format!(r"\\{rest}"))
+        .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_string))
+        .unwrap_or_else(|| raw.to_string())
 }
 
 /// Çıkış kodu: 0 tamam, 1 hata, 2 kullanım.
@@ -65,16 +109,39 @@ pub fn run(args: &[String]) -> i32 {
         eprintln!("HOME bulunamadı");
         return 1;
     };
-    let Some(t) = target(client, &home) else {
-        eprintln!("bilinmeyen istemci: {client}\n{USAGE}");
-        return 2;
-    };
     let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
-        Ok(p) => p.display().to_string(),
+        Ok(p) => clean_exe_path(&p.display().to_string()),
         Err(e) => {
             eprintln!("vyra-mcp yolu bulunamadı: {e}");
             return 1;
         }
+    };
+    if *client == "all" {
+        let targets: Vec<&str> = CLIENTS
+            .iter()
+            .copied()
+            .filter(|c| client_installed(c, &home))
+            .collect();
+        if targets.is_empty() {
+            println!("Kurulu desteklenen yapay zekâ istemcisi bulunamadı.");
+            return 0;
+        }
+        let mut failed = false;
+        for c in targets {
+            let Some(t) = target(c, &home) else { continue };
+            match go(connect, yes, t, &exe) {
+                Ok(m) => println!("[{c}] {m}"),
+                Err(e) => {
+                    eprintln!("[{c}] hata: {e}");
+                    failed = true;
+                }
+            }
+        }
+        return i32::from(failed);
+    }
+    let Some(t) = target(client, &home) else {
+        eprintln!("bilinmeyen istemci: {client}\n{USAGE}");
+        return 2;
     };
     match go(connect, yes, t, &exe) {
         Ok(m) => {
@@ -103,6 +170,8 @@ fn go(connect: bool, yes: bool, t: Target, exe: &str) -> Result<String, String> 
                 ));
             }
             if connect {
+                // Eski giriş varsa önce temizleyip güncel yol ile ekle (idempotent güncelleme).
+                let _ = claude(&["mcp", "remove", "--scope", "user", "vyra"]);
                 claude(&["mcp", "add", "--scope", "user", "vyra", "--", exe])?;
                 Ok("Claude Code'a eklendi (kullanıcı kapsamı).".into())
             } else {
@@ -165,6 +234,11 @@ mod tests {
             Some(Target::Json(p, _)) => p,
             _ => panic!("{c} json hedefi olmalı"),
         };
+        assert_eq!(
+            p("antigravity"),
+            Path::new("/h/.gemini/config/mcp_config.json")
+        );
+        assert_eq!(p("agy"), Path::new("/h/.gemini/config/mcp_config.json"));
         assert_eq!(p("gemini"), Path::new("/h/.gemini/settings.json"));
         assert_eq!(p("cursor"), Path::new("/h/.cursor/mcp.json"));
         assert_eq!(
@@ -199,5 +273,21 @@ mod tests {
             .contains("çıkarıldı"));
         assert!(!std::fs::read_to_string(&f).unwrap().contains("vyra-mcp"));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn windows_verbatim_onek_temizlenir() {
+        assert_eq!(
+            clean_exe_path(r"\\?\C:\Users\sl34x\vyra\vyra-mcp.exe"),
+            r"C:\Users\sl34x\vyra\vyra-mcp.exe"
+        );
+        assert_eq!(
+            clean_exe_path(r"\\?\UNC\server\share\vyra-mcp.exe"),
+            r"\\server\share\vyra-mcp.exe"
+        );
+        assert_eq!(
+            clean_exe_path("/usr/local/bin/vyra-mcp"),
+            "/usr/local/bin/vyra-mcp"
+        );
     }
 }

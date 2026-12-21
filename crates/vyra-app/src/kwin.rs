@@ -293,7 +293,8 @@ pub fn position_overlay(x: i32, y: i32, w: i32, h: i32) {
     }
 }
 
-/// KWin üzerinden hedef pencerede işlem yapar (`focus`, `close`, `minimize`, `maximize`, `move`).
+/// KWin üzerinden hedef pencerede işlem yapar (`focus`, `close`, `minimize`, `maximize`, `move`,
+/// `tile_top`, `tile_bottom`, `tile_left`, `tile_right`, `tile_tl`, `tile_tr`, `tile_bl`, `tile_br`).
 pub fn window_action(target: &str, action: &str, monitor: Option<&str>) -> Result<String, String> {
     if !kde() {
         return Err("pencere kontrolü yalnız KDE Wayland'da destekleniyor".into());
@@ -362,7 +363,65 @@ pub fn window_action(target: &str, action: &str, monitor: Option<&str>) -> Resul
                 format!("{} (\"{}\") {} ekranına taşındı", w.class, w.caption, monitor.unwrap_or("hedef")),
             )
         }
-        a => return Err(format!("bilinmeyen pencere işlemi: {a} (focus, close, minimize, maximize, move)")),
+        "tile_top" | "tile_bottom" | "tile_left" | "tile_right" | "tile_tl" | "tile_tr"
+        | "tile_bl" | "tile_br" => {
+            let primary_json =
+                serde_json::to_string(&primary_monitor_name()).unwrap_or_else(|_| "\"\"".into());
+            let tile_pos = action.trim().to_lowercase();
+            let rect_expr = match tile_pos.as_str() {
+                "tile_top" => "{ x: area.x, y: area.y, width: area.width, height: Math.floor(area.height / 2) }",
+                "tile_bottom" => "{ x: area.x, y: area.y + Math.floor(area.height / 2), width: area.width, height: area.height - Math.floor(area.height / 2) }",
+                "tile_left" => "{ x: area.x, y: area.y, width: Math.floor(area.width / 2), height: area.height }",
+                "tile_right" => "{ x: area.x + Math.floor(area.width / 2), y: area.y, width: area.width - Math.floor(area.width / 2), height: area.height }",
+                "tile_tl" => "{ x: area.x, y: area.y, width: Math.floor(area.width / 2), height: Math.floor(area.height / 2) }",
+                "tile_tr" => "{ x: area.x + Math.floor(area.width / 2), y: area.y, width: area.width - Math.floor(area.width / 2), height: Math.floor(area.height / 2) }",
+                "tile_bl" => "{ x: area.x, y: area.y + Math.floor(area.height / 2), width: Math.floor(area.width / 2), height: area.height - Math.floor(area.height / 2) }",
+                _ => "{ x: area.x + Math.floor(area.width / 2), y: area.y + Math.floor(area.height / 2), width: area.width - Math.floor(area.width / 2), height: area.height - Math.floor(area.height / 2) }",
+            };
+            (
+                format!(
+                    "const screens = workspace.screens || [];\n\
+                     let dst = w.output;\n\
+                     const want = {mon_json}.toLowerCase();\n\
+                     const primaryName = {primary_json}.toLowerCase();\n\
+                     if (want) {{\n\
+                       let found = null;\n\
+                       for (let j = 0; j < screens.length; j++) {{\n\
+                         if (String(screens[j].name).toLowerCase() === want) {{ found = screens[j]; break; }}\n\
+                       }}\n\
+                       if (!found && screens.length > 0) {{\n\
+                         if (want === 'sol' || want === 'left') found = screens.reduce((a, b) => a.geometry.x < b.geometry.x ? a : b);\n\
+                         else if (want === 'sag' || want === 'sağ' || want === 'right') found = screens.reduce((a, b) => a.geometry.x > b.geometry.x ? a : b);\n\
+                         else if (want === 'primary' || want === 'ana') {{\n\
+                           for (let j = 0; j < screens.length; j++) {{\n\
+                             if (primaryName && String(screens[j].name).toLowerCase() === primaryName) {{ found = screens[j]; break; }}\n\
+                           }}\n\
+                           if (!found) found = screens[0];\n\
+                         }}\n\
+                       }}\n\
+                       if (found) dst = found;\n\
+                     }}\n\
+                     if (dst) {{\n\
+                       w.minimized = false;\n\
+                       w.setMaximize(false, false);\n\
+                       const area = workspace.clientArea(KWin.PlacementArea, dst, workspace.currentDesktop);\n\
+                       w.frameGeometry = {rect_expr};\n\
+                       workspace.activeWindow = w;\n\
+                     }}"
+                ),
+                format!(
+                    "{} (\"{}\") {} olarak hizalandı{}",
+                    w.class,
+                    w.caption,
+                    tile_pos,
+                    monitor
+                        .filter(|m| !m.is_empty())
+                        .map(|m| format!(" ({m})"))
+                        .unwrap_or_default()
+                ),
+            )
+        }
+        a => return Err(format!("bilinmeyen pencere işlemi: {a} (focus, close, minimize, maximize, move, tile_top, tile_bottom, tile_left, tile_right, tile_tl, tile_tr, tile_bl, tile_br)")),
     };
     let js = format!(
         "const ws = workspace.windowList();\n\

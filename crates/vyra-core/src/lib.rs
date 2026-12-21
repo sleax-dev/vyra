@@ -4,6 +4,7 @@ pub mod body;
 pub mod clients;
 pub mod clock;
 pub mod confirm;
+pub mod control;
 pub mod cursor_fx;
 pub mod desktop;
 pub mod doctor;
@@ -16,6 +17,7 @@ pub mod launch;
 pub mod machine;
 pub mod media;
 pub mod memory;
+pub mod perf;
 pub mod settings;
 pub mod sysops;
 

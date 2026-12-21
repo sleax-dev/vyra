@@ -73,6 +73,7 @@ impl Bridge {
             vyra_core::clients::which(prog).unwrap_or_else(|| std::path::PathBuf::from(prog));
         let mut child = Command::new(resolved)
             .args(args)
+            .env("VYRA_INTERNAL", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

@@ -61,43 +61,67 @@ pub fn plan(s: &Settings, project: &str, task: &str, level: Option<&str>) -> Res
     if !dir.is_dir() {
         return Err(format!("{} bir klasör değil", dir.display()));
     }
-    let agy = s.client.as_deref() == Some("antigravity");
-    let (model, _) = pick_model(s, level, !agy);
-    let (program, args) = if agy {
-        let mut a = vec![
-            "-p".into(),
-            task.to_string(),
-            "--mode".into(),
-            "accept-edits".into(),
-        ];
-        if !model.is_empty() {
-            a.extend(["--model".into(), model.clone()]);
+    let cid = s.client.as_deref().unwrap_or("claude");
+    let (model, _) = pick_model(s, level, cid == "claude");
+    let (program, args) = match cid {
+        "antigravity" => {
+            let mut a = vec![
+                "-p".into(),
+                task.to_string(),
+                "--mode".into(),
+                "accept-edits".into(),
+            ];
+            if !model.is_empty() {
+                a.extend(["--model".into(), model.clone()]);
+            }
+            ("agy", a)
         }
-        ("agy", a)
-    } else {
-        let tools = if s.allow_commands {
-            "Read Edit Write Glob Grep Bash"
-        } else {
-            "Read Edit Write Glob Grep"
-        };
-        let a = [
-            "-p",
-            task,
-            "--model",
-            &model,
-            "--permission-mode",
-            "acceptEdits",
-            "--setting-sources",
-            "project",
-            "--strict-mcp-config",
-            "--tools",
-            tools,
-            "--allowedTools",
-            tools,
-            "--output-format",
-            "json",
-        ];
-        ("claude", a.iter().map(|x| x.to_string()).collect())
+        "gemini" => {
+            let mut a = vec!["-p".into(), task.to_string()];
+            if !model.is_empty() {
+                a.extend(["-m".into(), model.clone()]);
+            }
+            ("gemini", a)
+        }
+        "opencode" => {
+            let mut a = vec!["run".into(), task.to_string()];
+            if !model.is_empty() {
+                a.extend(["-m".into(), model.clone()]);
+            }
+            ("opencode", a)
+        }
+        "qwen" => {
+            let mut a = vec!["-p".into(), task.to_string()];
+            if !model.is_empty() {
+                a.extend(["-m".into(), model.clone()]);
+            }
+            ("qwen", a)
+        }
+        _ => {
+            let tools = if s.allow_commands {
+                "Read Edit Write Glob Grep Bash"
+            } else {
+                "Read Edit Write Glob Grep"
+            };
+            let a = [
+                "-p",
+                task,
+                "--model",
+                &model,
+                "--permission-mode",
+                "acceptEdits",
+                "--setting-sources",
+                "project",
+                "--strict-mcp-config",
+                "--tools",
+                tools,
+                "--allowedTools",
+                tools,
+                "--output-format",
+                "json",
+            ];
+            ("claude", a.iter().map(|x| x.to_string()).collect())
+        }
     };
     Ok(Plan {
         program,
@@ -121,7 +145,7 @@ pub fn consult_plan(s: &Settings, level: &str, question: &str) -> Result<Plan, S
             s.max_consults
         ));
     }
-    let agy = s.client.as_deref() == Some("antigravity");
+    let cid = s.client.as_deref().unwrap_or("claude");
     let level = if level == "heavy" { "heavy" } else { "medium" };
     let (model, _) = pick_model(
         &Settings {
@@ -129,31 +153,55 @@ pub fn consult_plan(s: &Settings, level: &str, question: &str) -> Result<Plan, S
             ..s.clone()
         },
         Some(level),
-        !agy,
+        cid == "claude",
     );
     let dir = vyra_core::ipc::data_dir().join("workspace");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let (program, args) = if agy {
-        let mut a = vec!["-p".to_string(), question.to_string()];
-        if !model.is_empty() {
-            a.extend(["--model".into(), model.clone()]);
+    let (program, args) = match cid {
+        "antigravity" => {
+            let mut a = vec!["-p".to_string(), question.to_string()];
+            if !model.is_empty() {
+                a.extend(["--model".into(), model.clone()]);
+            }
+            ("agy", a)
         }
-        ("agy", a)
-    } else {
-        let a = [
-            "-p",
-            question,
-            "--model",
-            &model,
-            "--tools",
-            "",
-            "--setting-sources",
-            "project",
-            "--strict-mcp-config",
-            "--output-format",
-            "json",
-        ];
-        ("claude", a.iter().map(|x| x.to_string()).collect())
+        "gemini" => {
+            let mut a = vec!["-p".to_string(), question.to_string()];
+            if !model.is_empty() {
+                a.extend(["-m".into(), model.clone()]);
+            }
+            ("gemini", a)
+        }
+        "opencode" => {
+            let mut a = vec!["run".to_string(), question.to_string()];
+            if !model.is_empty() {
+                a.extend(["-m".into(), model.clone()]);
+            }
+            ("opencode", a)
+        }
+        "qwen" => {
+            let mut a = vec!["-p".to_string(), question.to_string()];
+            if !model.is_empty() {
+                a.extend(["-m".into(), model.clone()]);
+            }
+            ("qwen", a)
+        }
+        _ => {
+            let a = [
+                "-p",
+                question,
+                "--model",
+                &model,
+                "--tools",
+                "",
+                "--setting-sources",
+                "project",
+                "--strict-mcp-config",
+                "--output-format",
+                "json",
+            ];
+            ("claude", a.iter().map(|x| x.to_string()).collect())
+        }
     };
     Ok(Plan {
         program,
@@ -261,5 +309,14 @@ mod tests {
         let p = plan(&x, "site", "görev", None).unwrap();
         assert_eq!(p.program, "agy");
         assert!(p.args.contains(&"accept-edits".to_string()));
+
+        x.client = Some("gemini".into());
+        assert_eq!(plan(&x, "site", "görev", None).unwrap().program, "gemini");
+        x.client = Some("opencode".into());
+        let op = plan(&x, "site", "görev", None).unwrap();
+        assert_eq!(op.program, "opencode");
+        assert_eq!(op.args[0], "run");
+        x.client = Some("qwen".into());
+        assert_eq!(plan(&x, "site", "görev", None).unwrap().program, "qwen");
     }
 }

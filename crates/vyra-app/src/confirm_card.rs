@@ -58,7 +58,12 @@ pub fn start(app: tauri::AppHandle) {
                     crate::show_pill(&app);
                     let _ = app.emit(
                         "confirm-ask",
-                        json!({"id": p.id, "action": p.action, "secs": vyra_core::confirm::TTL_SECS}),
+                        json!({
+                            "id": p.id,
+                            "action": p.action,
+                            "detail": p.detail,
+                            "secs": vyra_core::confirm::TTL_SECS
+                        }),
                     );
                 }
                 None if !last.is_empty() => {
@@ -88,10 +93,19 @@ pub fn confirm_answer(id: String, approve: bool, app: tauri::AppHandle) -> Resul
         }
     }
     let p = vyra_core::confirm::resolve(&id)?;
-    let label = if approve {
-        vyra_core::sysops::power_execute(&p.action)?
+    let label = if vyra_core::confirm::is_power_action(&p.action) {
+        if approve {
+            vyra_core::sysops::power_execute(&p.action)?
+        } else {
+            "Reddedildi".to_string()
+        }
     } else {
-        "Reddedildi".to_string()
+        vyra_core::confirm::write_decision(&p.id, approve)?;
+        if approve {
+            "Onaylandı".to_string()
+        } else {
+            "Reddedildi".to_string()
+        }
     };
     let _ = app.emit("confirm-clear", ());
     let _ = app.emit("pill-state", json!({"state": "idle", "label": label}));

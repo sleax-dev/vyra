@@ -1,19 +1,124 @@
-//! macOS yerel beden: CoreGraphics/AppKit (JXA `osascript -l JavaScript`), `screencapture` + ortak cetvelli
-//! kodlayıcı (`shot.rs`) ve `System Events` erişilebilirlik ağacı. Dış bağımlılık veya ek izin aracı gerektirmez
-//! (yalnız macOS Erişilebilirlik + Ekran Kaydı izinleri).
+//! macOS yerel beden: fare/kaydırma için doğrudan CoreGraphics FFI (<1 ms, süreç açmaz);
+//! `screencapture` + ortak cetvelli kodlayıcı (`shot.rs`) ve `System Events` erişilebilirlik ağacı.
+//! Dış bağımlılık veya ek izin aracı gerektirmez (yalnız macOS Erişilebilirlik + Ekran Kaydı izinleri).
 use crate::shot::{self, Region, MAX, MULTI_MAX};
 use std::collections::HashMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use vyra_core::body::{parse_combo, Body, BodyResult, Button, Dir, Monitor, Node, Shot, Target};
 use vyra_core::LockExt;
+
+/// Doğrudan macOS CoreGraphics + CoreFoundation FFI: `click`/`hover`/`drag`/`scroll` sıcak yolunda
+/// `osascript` süreci açmadan <1 ms tepki verir.
+mod cg {
+    use std::ffi::c_void;
+
+    pub const K_CG_HID_EVENT_TAP: u32 = 0;
+    pub const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
+    pub const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
+    pub const K_CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
+    pub const K_CG_EVENT_RIGHT_MOUSE_UP: u32 = 4;
+    pub const K_CG_EVENT_MOUSE_MOVED: u32 = 5;
+    pub const K_CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
+    pub const K_CG_MOUSE_BUTTON_LEFT: u32 = 0;
+    pub const K_CG_MOUSE_BUTTON_RIGHT: u32 = 1;
+    pub const K_CG_MOUSE_EVENT_CLICK_STATE: u32 = 1;
+    pub const K_CG_EVENT_SOURCE_USER_DATA: u32 = 42;
+    pub const K_CG_SCROLL_EVENT_UNIT_LINE: u32 = 1;
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    pub struct CGPoint {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: *const c_void) -> *mut c_void;
+        fn CGEventGetLocation(event: *mut c_void) -> CGPoint;
+        fn CGEventCreateMouseEvent(
+            source: *const c_void,
+            mouse_type: u32,
+            mouse_cursor_position: CGPoint,
+            mouse_button: u32,
+        ) -> *mut c_void;
+        fn CGEventCreateScrollWheelEvent(
+            source: *const c_void,
+            units: u32,
+            wheel_count: u32,
+            wheel1: i32,
+            ...
+        ) -> *mut c_void;
+        fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);
+        fn CGEventPost(tap: u32, event: *mut c_void);
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+
+    pub fn get_cursor_pos() -> Option<(i32, i32)> {
+        unsafe {
+            let ev = CGEventCreate(std::ptr::null());
+            if ev.is_null() {
+                return None;
+            }
+            let pt = CGEventGetLocation(ev);
+            CFRelease(ev.cast());
+            Some((pt.x.round() as i32, pt.y.round() as i32))
+        }
+    }
+
+    pub fn post_mouse(ev_type: u32, x: i32, y: i32, btn: u32, click_state: Option<i64>) {
+        let pt = CGPoint {
+            x: f64::from(x),
+            y: f64::from(y),
+        };
+        let tag = vyra_core::cursor_fx::VIRTUAL_TAG as i64;
+        unsafe {
+            let ev = CGEventCreateMouseEvent(std::ptr::null(), ev_type, pt, btn);
+            if ev.is_null() {
+                return;
+            }
+            if let Some(c) = click_state {
+                CGEventSetIntegerValueField(ev, K_CG_MOUSE_EVENT_CLICK_STATE, c);
+            }
+            CGEventSetIntegerValueField(ev, K_CG_EVENT_SOURCE_USER_DATA, tag);
+            CGEventPost(K_CG_HID_EVENT_TAP, ev);
+            CFRelease(ev.cast());
+        }
+    }
+
+    pub fn post_scroll(dy: i32, dx: i32) {
+        let tag = vyra_core::cursor_fx::VIRTUAL_TAG as i64;
+        unsafe {
+            let ev = CGEventCreateScrollWheelEvent(
+                std::ptr::null(),
+                K_CG_SCROLL_EVENT_UNIT_LINE,
+                2,
+                dy,
+                dx,
+            );
+            if ev.is_null() {
+                return;
+            }
+            CGEventSetIntegerValueField(ev, K_CG_EVENT_SOURCE_USER_DATA, tag);
+            CGEventPost(K_CG_HID_EVENT_TAP, ev);
+            CFRelease(ev.cast());
+        }
+    }
+}
 
 pub struct MacBody {
     /// Son `snapshot` öğelerinin ekran merkezleri (`id -> (cx, cy)`).
     nodes: Mutex<HashMap<u32, (i32, i32)>>,
     /// Son imleç konumu (akıcı kübik ease-out süzülme için).
     last_pos: Mutex<Option<(i32, i32)>>,
+    monitors_cache: Mutex<Option<(Instant, Vec<Monitor>)>>,
 }
 
 impl MacBody {
@@ -21,44 +126,71 @@ impl MacBody {
         Ok(Self {
             nodes: Mutex::new(HashMap::new()),
             last_pos: Mutex::new(None),
+            monitors_cache: Mutex::new(None),
         })
     }
 
-    fn glide_params() -> (usize, u64) {
-        match vyra_core::settings::Settings::load().speed_mode() {
-            "deliberate" => (32, 8),
-            "balanced" => (22, 7),
-            _ => (15, 6),
+    fn current_start(&self, target: (i32, i32)) -> (i32, i32) {
+        if let Some(pos) = *self.last_pos.lock_safe() {
+            return pos;
         }
+        if let Some(pos) = cg::get_cursor_pos() {
+            return pos;
+        }
+        ((target.0 - 120).max(16), (target.1 - 70).max(16))
     }
 
-    fn emit_fx_glide(
+    /// Doğrudan CoreGraphics ile akıcı kübik süzülme; her adımda fiziksel kullanıcı dokunuşunu kontrol eder.
+    fn glide_native(
         &self,
         from: (i32, i32),
         to: (i32, i32),
-        _steps: usize,
-        _step_ms: u64,
+        fx: bool,
         drag: bool,
-    ) {
+        t0: Option<u64>,
+    ) -> BodyResult<()> {
+        let move_ev = if drag {
+            cg::K_CG_EVENT_LEFT_MOUSE_DRAGGED
+        } else {
+            cg::K_CG_EVENT_MOUSE_MOVED
+        };
+        if !fx && !drag {
+            cg::post_mouse(move_ev, to.0, to.1, cg::K_CG_MOUSE_BUTTON_LEFT, None);
+            *self.last_pos.lock_safe() = Some(to);
+            return Ok(());
+        }
         let mode = vyra_core::settings::Settings::load();
         let (pts, step_ms) = crate::plan_glide(from, to, mode.speed_mode());
-        std::thread::spawn(move || {
+        let step_ms = if drag { step_ms.max(8) } else { step_ms };
+        if fx {
             vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Start {
                 x: from.0,
                 y: from.1,
             });
-            for (x, y) in pts {
+        }
+        for (x, y) in pts {
+            if let Some(stamp) = t0 {
+                if fx && vyra_core::cursor_fx::yielded_since(stamp) {
+                    return Err("Kullanıcı fareye dokundu; işlem durduruldu.".into());
+                }
+            }
+            cg::post_mouse(move_ev, x, y, cg::K_CG_MOUSE_BUTTON_LEFT, None);
+            *self.last_pos.lock_safe() = Some((x, y));
+            if fx {
                 let ev = if drag {
                     vyra_core::cursor_fx::FxEvent::Drag { x, y }
                 } else {
                     vyra_core::cursor_fx::FxEvent::Move { x, y }
                 };
                 vyra_core::cursor_fx::emit(&ev);
-                if step_ms > 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(step_ms));
-                }
             }
-        });
+            if step_ms > 0 {
+                std::thread::sleep(Duration::from_millis(step_ms));
+            }
+        }
+        cg::post_mouse(move_ev, to.0, to.1, cg::K_CG_MOUSE_BUTTON_LEFT, None);
+        *self.last_pos.lock_safe() = Some(to);
+        Ok(())
     }
 
     fn resolve_target(&self, target: Target) -> BodyResult<(i32, i32)> {
@@ -122,6 +254,14 @@ fn bounds_of(ms: &[Monitor]) -> Region {
 
 impl Body for MacBody {
     fn monitors(&self) -> BodyResult<Vec<Monitor>> {
+        {
+            let guard = self.monitors_cache.lock_safe();
+            if let Some((t, ref ms)) = *guard {
+                if t.elapsed() < Duration::from_secs(3) && !ms.is_empty() {
+                    return Ok(ms.clone());
+                }
+            }
+        }
         let js = r#"
 ObjC.import('AppKit');
 const screens = $.NSScreen.screens;
@@ -144,7 +284,12 @@ for (let i = 0; i < n; i++) {
 JSON.stringify(out);
 "#;
         let raw = jxa(js)?;
-        serde_json::from_str(&raw).map_err(|e| format!("monitör listesi ayrıştırılamadı: {e}"))
+        let parsed: Vec<Monitor> = serde_json::from_str(&raw)
+            .map_err(|e| format!("monitör listesi ayrıştırılamadı: {e}"))?;
+        if !parsed.is_empty() {
+            *self.monitors_cache.lock_safe() = Some((Instant::now(), parsed.clone()));
+        }
+        Ok(parsed)
     }
 
     fn screenshots(&self, monitor: Option<&str>) -> BodyResult<Vec<Shot>> {
@@ -259,48 +404,33 @@ JSON.stringify(out);
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
         let t0 = vyra_core::cursor_fx::mark_action_start();
-        let prev = *self.last_pos.lock_safe();
-        let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
-        let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
-        let tag = vyra_core::cursor_fx::VIRTUAL_TAG;
+        let start = self.current_start((x, y));
         let btn_name = match button {
             Button::Left => "left",
             Button::Right => "right",
             Button::Double => "double",
         };
         let (down, up, btn, clicks) = match button {
-            Button::Left => (1, 2, 0, 1),  // kCGEventLeftMouseDown/Up
-            Button::Right => (3, 4, 1, 1), // kCGEventRightMouseDown/Up
-            Button::Double => (1, 2, 0, 2),
+            Button::Left => (
+                cg::K_CG_EVENT_LEFT_MOUSE_DOWN,
+                cg::K_CG_EVENT_LEFT_MOUSE_UP,
+                cg::K_CG_MOUSE_BUTTON_LEFT,
+                1i64,
+            ),
+            Button::Right => (
+                cg::K_CG_EVENT_RIGHT_MOUSE_DOWN,
+                cg::K_CG_EVENT_RIGHT_MOUSE_UP,
+                cg::K_CG_MOUSE_BUTTON_RIGHT,
+                1i64,
+            ),
+            Button::Double => (
+                cg::K_CG_EVENT_LEFT_MOUSE_DOWN,
+                cg::K_CG_EVENT_LEFT_MOUSE_UP,
+                cg::K_CG_MOUSE_BUTTON_LEFT,
+                2i64,
+            ),
         };
-        if fx && steps > 1 {
-            vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Move {
-                x: start.0,
-                y: start.1,
-            });
-            self.emit_fx_glide(start, (x, y), steps, step_ms, false);
-        }
-        let delay_s = (step_ms as f64) / 1000.0;
-        let js = format!(
-            r#"
-ObjC.import('CoreGraphics');
-const tag = {tag};
-function post(ev) {{ $.CGEventSetIntegerValueField(ev, $.kCGEventSourceUserData, tag); $.CGEventPost($.kCGHIDEventTap, ev); }}
-const sx = {}, sy = {}, tx = {x}, ty = {y}, steps = {steps};
-if (steps > 1) {{
-  for (let i = 1; i <= steps; i++) {{
-    const t = i / steps, e = 1 - Math.pow(1 - t, 3);
-    post($.CGEventCreateMouseEvent(null, 5, $.CGPointMake(Math.round(sx + (tx - sx) * e), Math.round(sy + (ty - sy) * e)), 0));
-    delay({delay_s});
-  }}
-}} else {{
-  post($.CGEventCreateMouseEvent(null, 5, $.CGPointMake(tx, ty), 0));
-}}
-"#,
-            start.0, start.1
-        );
-        jxa(&js)?;
-        *self.last_pos.lock_safe() = Some((x, y));
+        self.glide_native(start, (x, y), fx, false, Some(t0))?;
         if fx && vyra_core::cursor_fx::yielded_since(t0) {
             return Err("Kullanıcı fareye dokundu; işlem durduruldu.".into());
         }
@@ -311,88 +441,60 @@ if (steps > 1) {{
                 btn: btn_name.into(),
             });
         }
-        let click_js = format!(
-            r#"
-ObjC.import('CoreGraphics');
-const tag = {tag};
-const pt = $.CGPointMake({x}, {y});
-for (let c = 1; c <= {clicks}; c++) {{
-  const d = $.CGEventCreateMouseEvent(null, {down}, pt, {btn});
-  const u = $.CGEventCreateMouseEvent(null, {up}, pt, {btn});
-  $.CGEventSetIntegerValueField(d, $.kCGMouseEventClickState, c);
-  $.CGEventSetIntegerValueField(u, $.kCGMouseEventClickState, c);
-  $.CGEventSetIntegerValueField(d, $.kCGEventSourceUserData, tag);
-  $.CGEventSetIntegerValueField(u, $.kCGEventSourceUserData, tag);
-  $.CGEventPost($.kCGHIDEventTap, d);
-  $.CGEventPost($.kCGHIDEventTap, u);
-}}
-"#
-        );
-        jxa(&click_js).map(|_| ())
+        for c in 1..=clicks {
+            cg::post_mouse(down, x, y, btn, Some(c));
+            std::thread::sleep(Duration::from_millis(12));
+            cg::post_mouse(up, x, y, btn, Some(c));
+            if c < clicks {
+                std::thread::sleep(Duration::from_millis(35));
+            }
+        }
+        Ok(())
     }
 
     fn hover(&self, target: Target) -> BodyResult<()> {
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
-        let prev = *self.last_pos.lock_safe();
-        let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
-        let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
-        let tag = vyra_core::cursor_fx::VIRTUAL_TAG;
-        if fx && steps > 1 {
-            self.emit_fx_glide(start, (x, y), steps, step_ms, false);
-        }
-        let delay_s = (step_ms as f64) / 1000.0;
-        let js = format!(
-            r#"
-ObjC.import('CoreGraphics');
-const tag = {tag};
-function post(ev) {{ $.CGEventSetIntegerValueField(ev, $.kCGEventSourceUserData, tag); $.CGEventPost($.kCGHIDEventTap, ev); }}
-for (let i = 1; i <= {steps}; i++) {{
-  const t = i / {steps}, e = 1 - Math.pow(1 - t, 3);
-  post($.CGEventCreateMouseEvent(null, 5, $.CGPointMake(Math.round({} + ({x} - {}) * e), Math.round({} + ({y} - {}) * e)), 0));
-  if ({steps} > 1) delay({delay_s});
-}}
-"#,
-            start.0, start.0, start.1, start.1
-        );
-        let r = jxa(&js).map(|_| ());
-        *self.last_pos.lock_safe() = Some((x, y));
-        r
+        let t0 = vyra_core::cursor_fx::mark_action_start();
+        let start = self.current_start((x, y));
+        self.glide_native(start, (x, y), fx, false, Some(t0))
     }
 
     fn drag(&self, from: (i32, i32), to: (i32, i32)) -> BodyResult<()> {
         let fx = vyra_core::cursor_fx::enabled();
-        let tag = vyra_core::cursor_fx::VIRTUAL_TAG;
-        let steps = if fx { 16 } else { 8 };
+        let t0 = vyra_core::cursor_fx::mark_action_start();
+        cg::post_mouse(
+            cg::K_CG_EVENT_MOUSE_MOVED,
+            from.0,
+            from.1,
+            cg::K_CG_MOUSE_BUTTON_LEFT,
+            None,
+        );
+        *self.last_pos.lock_safe() = Some(from);
         if fx {
             vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Click {
                 x: from.0,
                 y: from.1,
                 btn: "left".into(),
             });
-            self.emit_fx_glide(from, to, steps, 14, true);
         }
-        let js = format!(
-            r#"
-ObjC.import('CoreGraphics');
-const tag = {tag};
-function post(ev) {{ $.CGEventSetIntegerValueField(ev, $.kCGEventSourceUserData, tag); $.CGEventPost($.kCGHIDEventTap, ev); }}
-const p0 = $.CGPointMake({}, {});
-const p1 = $.CGPointMake({}, {});
-post($.CGEventCreateMouseEvent(null, 1, p0, 0));
-for (let i = 1; i <= {steps}; i++) {{
-  const t = i / {steps}, e = 1 - Math.pow(1 - t, 3);
-  const p = $.CGPointMake(Math.round(p0.x + (p1.x - p0.x) * e), Math.round(p0.y + (p1.y - p0.y) * e));
-  post($.CGEventCreateMouseEvent(null, 6, p, 0));
-  delay(0.014);
-}}
-post($.CGEventCreateMouseEvent(null, 2, p1, 0));
-"#,
-            from.0, from.1, to.0, to.1
+        cg::post_mouse(
+            cg::K_CG_EVENT_LEFT_MOUSE_DOWN,
+            from.0,
+            from.1,
+            cg::K_CG_MOUSE_BUTTON_LEFT,
+            Some(1),
         );
-        let r = jxa(&js).map(|_| ());
-        *self.last_pos.lock_safe() = Some(to);
-        r
+        std::thread::sleep(Duration::from_millis(16));
+        let res = self.glide_native(from, to, fx, true, Some(t0));
+        cg::post_mouse(
+            cg::K_CG_EVENT_LEFT_MOUSE_UP,
+            to.0,
+            to.1,
+            cg::K_CG_MOUSE_BUTTON_LEFT,
+            Some(1),
+        );
+        res
     }
 
     fn type_text(&self, text: &str) -> BodyResult<()> {
@@ -467,10 +569,8 @@ post($.CGEventCreateMouseEvent(null, 2, p1, 0));
             Dir::Left => (0, n * 3),
             Dir::Right => (0, -n * 3),
         };
-        let js = format!(
-            "ObjC.import('CoreGraphics'); const ev = $.CGEventCreateScrollWheelEvent(null, 0, 2, {dy}, {dx}); $.CGEventPost($.kCGHIDEventTap, ev);"
-        );
-        jxa(&js).map(|_| ())
+        cg::post_scroll(dy, dx);
+        Ok(())
     }
 }
 

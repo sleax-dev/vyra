@@ -1,60 +1,215 @@
-//! Windows yerel beden: PowerShell + .NET (`System.Windows.Forms`, `System.Drawing`, `UIAutomationClient`,
-//! Win32 `user32.dll` P/Invoke) ve ortak cetvelli kodlayıcı (`shot.rs`). Ek sistem kurulumu gerektirmez.
+//! Windows yerel beden: fare/kaydırma/monitör için doğrudan Win32 `user32.dll` FFI (<1 ms, süreç açmaz);
+//! ekran görüntüsü, UIAutomation erişilebilirlik ağacı ve Unicode pano yazımı için PowerShell + .NET.
 use crate::shot::{self, Region, MAX, MULTI_MAX};
 use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use vyra_core::body::{parse_combo, Body, BodyResult, Button, Dir, Monitor, Node, Shot, Target};
 use vyra_core::LockExt;
+
+/// Doğrudan Win32 `user32.dll` FFI: `click`/`hover`/`drag`/`scroll`/`monitors` sıcak yolunda
+/// PowerShell süreci açmadan <1 ms tepki verir.
+mod win32 {
+    use std::ffi::c_void;
+    use vyra_core::body::Monitor;
+
+    pub const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
+    pub const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
+    pub const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
+    pub const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
+    pub const MOUSEEVENTF_WHEEL: u32 = 0x0800;
+    pub const MOUSEEVENTF_HWHEEL: u32 = 0x1000;
+    const MONITORINFOF_PRIMARY: u32 = 1;
+
+    #[repr(C)]
+    #[derive(Default, Copy, Clone)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Default, Copy, Clone)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct MonitorInfoExW {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+        sz_device: [u16; 32],
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetProcessDpiAwarenessContext(value: isize) -> i32;
+        fn SetCursorPos(x: i32, y: i32) -> i32;
+        fn GetCursorPos(lp_point: *mut Point) -> i32;
+        fn mouse_event(dw_flags: u32, dx: i32, dy: i32, dw_data: i32, dw_extra_info: usize);
+        fn EnumDisplayMonitors(
+            hdc: *mut c_void,
+            lprc_clip: *const Rect,
+            lpfn_enum: extern "system" fn(isize, isize, *mut Rect, isize) -> i32,
+            dw_data: isize,
+        ) -> i32;
+        fn GetMonitorInfoW(h_monitor: isize, lpmi: *mut MonitorInfoExW) -> i32;
+    }
+
+    /// Per-Monitor V2 DPI farkındalığı: %125/%150/%200 ölçekli Windows 11 monitörlerinde
+    /// `SetCursorPos`, `EnumDisplayMonitors` ve ekran görüntüsü koordinatlarını birebir hizalar.
+    pub fn enable_per_monitor_dpi() {
+        // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(-4isize);
+        }
+    }
+
+    pub fn set_cursor_pos(x: i32, y: i32) {
+        unsafe {
+            SetCursorPos(x, y);
+        }
+    }
+
+    pub fn get_cursor_pos() -> Option<(i32, i32)> {
+        let mut pt = Point::default();
+        if unsafe { GetCursorPos(&mut pt) } != 0 {
+            Some((pt.x, pt.y))
+        } else {
+            None
+        }
+    }
+
+    pub fn mouse_btn(flags: u32, data: i32) {
+        let tag = vyra_core::cursor_fx::VIRTUAL_TAG as usize;
+        unsafe {
+            mouse_event(flags, 0, 0, data, tag);
+        }
+    }
+
+    extern "system" fn enum_proc(hmon: isize, _hdc: isize, _rect: *mut Rect, lparam: isize) -> i32 {
+        let out = unsafe { &mut *(lparam as *mut Vec<Monitor>) };
+        let mut info = MonitorInfoExW {
+            cb_size: std::mem::size_of::<MonitorInfoExW>() as u32,
+            rc_monitor: Rect::default(),
+            rc_work: Rect::default(),
+            dw_flags: 0,
+            sz_device: [0; 32],
+        };
+        if unsafe { GetMonitorInfoW(hmon, &mut info) } != 0 {
+            let len = info
+                .sz_device
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(info.sz_device.len());
+            let raw = String::from_utf16_lossy(&info.sz_device[..len]);
+            let name = raw.trim_start_matches("\\\\.\\").trim().to_string();
+            let name = if name.is_empty() {
+                format!("DISPLAY{}", out.len() + 1)
+            } else {
+                name
+            };
+            let r = info.rc_monitor;
+            out.push(Monitor {
+                name,
+                x: r.left,
+                y: r.top,
+                width: (r.right - r.left).max(1),
+                height: (r.bottom - r.top).max(1),
+                primary: (info.dw_flags & MONITORINFOF_PRIMARY) != 0,
+            });
+        }
+        1
+    }
+
+    pub fn enum_monitors() -> Vec<Monitor> {
+        let mut out = Vec::new();
+        let ptr = (&mut out as *mut Vec<Monitor>) as isize;
+        unsafe {
+            EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), enum_proc, ptr);
+        }
+        out
+    }
+}
 
 pub struct WindowsBody {
     nodes: Mutex<HashMap<u32, (i32, i32)>>,
     last_pos: Mutex<Option<(i32, i32)>>,
+    monitors_cache: Mutex<Option<(Instant, Vec<Monitor>)>>,
 }
 
 impl WindowsBody {
     pub fn new() -> BodyResult<Self> {
+        win32::enable_per_monitor_dpi();
         Ok(Self {
             nodes: Mutex::new(HashMap::new()),
             last_pos: Mutex::new(None),
+            monitors_cache: Mutex::new(None),
         })
     }
 
-    fn glide_params() -> (usize, u64) {
-        match vyra_core::settings::Settings::load().speed_mode() {
-            "deliberate" => (32, 8),
-            "balanced" => (22, 7),
-            _ => (15, 6),
+    fn current_start(&self, target: (i32, i32)) -> (i32, i32) {
+        if let Some(pos) = *self.last_pos.lock_safe() {
+            return pos;
         }
+        if let Some(pos) = win32::get_cursor_pos() {
+            return pos;
+        }
+        ((target.0 - 120).max(16), (target.1 - 70).max(16))
     }
 
-    fn emit_fx_glide(
+    /// Doğrudan Win32 `SetCursorPos` ile akıcı kübik süzülme; her adımda fiziksel kullanıcı dokunuşunu kontrol eder.
+    fn glide_native(
         &self,
         from: (i32, i32),
         to: (i32, i32),
-        _steps: usize,
-        _step_ms: u64,
+        fx: bool,
         drag: bool,
-    ) {
+        t0: Option<u64>,
+    ) -> BodyResult<()> {
+        if !fx && !drag {
+            win32::set_cursor_pos(to.0, to.1);
+            *self.last_pos.lock_safe() = Some(to);
+            return Ok(());
+        }
         let mode = vyra_core::settings::Settings::load();
         let (pts, step_ms) = crate::plan_glide(from, to, mode.speed_mode());
-        std::thread::spawn(move || {
+        let step_ms = if drag { step_ms.max(8) } else { step_ms };
+        if fx {
             vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Start {
                 x: from.0,
                 y: from.1,
             });
-            for (x, y) in pts {
+        }
+        for (x, y) in pts {
+            if let Some(stamp) = t0 {
+                if fx && vyra_core::cursor_fx::yielded_since(stamp) {
+                    return Err("Kullanıcı fareye dokundu; işlem durduruldu.".into());
+                }
+            }
+            win32::set_cursor_pos(x, y);
+            *self.last_pos.lock_safe() = Some((x, y));
+            if fx {
                 let ev = if drag {
                     vyra_core::cursor_fx::FxEvent::Drag { x, y }
                 } else {
                     vyra_core::cursor_fx::FxEvent::Move { x, y }
                 };
                 vyra_core::cursor_fx::emit(&ev);
-                if step_ms > 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(step_ms));
-                }
             }
-        });
+            if step_ms > 0 {
+                std::thread::sleep(Duration::from_millis(step_ms));
+            }
+        }
+        win32::set_cursor_pos(to.0, to.1);
+        *self.last_pos.lock_safe() = Some(to);
+        Ok(())
     }
 
     fn resolve_target(&self, target: Target) -> BodyResult<(i32, i32)> {
@@ -78,6 +233,8 @@ impl WindowsBody {
         let path_ps = file.display().to_string().replace('\'', "''");
         let script = format!(
             r#"
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class VyraDpi {{ [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); }}' -ErrorAction SilentlyContinue
+try {{ [void][VyraDpi]::SetProcessDpiAwarenessContext([IntPtr](-4)) }} catch {{}}
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
 $bmp = New-Object System.Drawing.Bitmap $vs.Width, $vs.Height
@@ -128,33 +285,24 @@ fn bounds_of(ms: &[Monitor]) -> Region {
     (x0, y0, (x1 - x0).max(1), (y1 - y0).max(1))
 }
 
-const WIN32_MOUSE_TYPE: &str = r#"
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-using System.Threading;
-public static class VyraInput {
-  public static readonly UIntPtr TAG = (UIntPtr)0x56595241u;
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, int dx, int dy, int dwData, UIntPtr dwExtraInfo);
-  public static void Glide(int x0, int y0, int x1, int y1, int steps, int ms) {
-    if (steps <= 1) { SetCursorPos(x1, y1); return; }
-    for (int i = 1; i <= steps; i++) {
-      double t = (double)i / steps, e = 1.0 - Math.Pow(1.0 - t, 3.0);
-      SetCursorPos((int)Math.Round(x0 + (x1 - x0) * e), (int)Math.Round(y0 + (y1 - y0) * e));
-      if (ms > 0) Thread.Sleep(ms);
-    }
-  }
-}
-"@
-"#;
-
 impl Body for WindowsBody {
     fn monitors(&self) -> BodyResult<Vec<Monitor>> {
+        {
+            let guard = self.monitors_cache.lock_safe();
+            if let Some((t, ref ms)) = *guard {
+                if t.elapsed() < Duration::from_secs(3) && !ms.is_empty() {
+                    return Ok(ms.clone());
+                }
+            }
+        }
+        let native = win32::enum_monitors();
+        if !native.is_empty() {
+            *self.monitors_cache.lock_safe() = Some((Instant::now(), native.clone()));
+            return Ok(native);
+        }
         let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $out = @()
-$i = 1
 foreach ($s in [System.Windows.Forms.Screen]::AllScreens) {
   $out += [PSCustomObject]@{
     name = ($s.DeviceName -replace '^\\\\\.\\', '')
@@ -164,12 +312,16 @@ foreach ($s in [System.Windows.Forms.Screen]::AllScreens) {
     height = $s.Bounds.Height
     primary = [bool]$s.Primary
   }
-  $i++
 }
-ConvertTo-Json -InputObject $out -Compress
+ConvertTo-Json -InputObject @($out) -Compress
 "#;
         let raw = ps(script)?;
-        serde_json::from_str(&raw).map_err(|e| format!("monitör listesi ayrıştırılamadı: {e}"))
+        let parsed: Vec<Monitor> = serde_json::from_str(&raw)
+            .map_err(|e| format!("monitör listesi ayrıştırılamadı: {e}"))?;
+        if !parsed.is_empty() {
+            *self.monitors_cache.lock_safe() = Some((Instant::now(), parsed.clone()));
+        }
+        Ok(parsed)
     }
 
     fn screenshots(&self, monitor: Option<&str>) -> BodyResult<Vec<Shot>> {
@@ -228,6 +380,8 @@ ConvertTo-Json -InputObject $out -Compress
         let lim = max_nodes.clamp(10, 200);
         let script = format!(
             r#"
+Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class VyraDpiSnap {{ [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v); }}' -ErrorAction SilentlyContinue
+try {{ [void][VyraDpiSnap]::SetProcessDpiAwarenessContext([IntPtr](-4)) }} catch {{}}
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 $target = $null
@@ -287,32 +441,18 @@ ConvertTo-Json -InputObject $out -Compress
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
         let t0 = vyra_core::cursor_fx::mark_action_start();
-        let prev = *self.last_pos.lock_safe();
-        let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
-        let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
+        let start = self.current_start((x, y));
         let btn_name = match button {
             Button::Left => "left",
             Button::Right => "right",
             Button::Double => "double",
         };
         let (down, up, reps) = match button {
-            Button::Left => (0x0002u32, 0x0004u32, 1),
-            Button::Right => (0x0008u32, 0x0010u32, 1),
-            Button::Double => (0x0002u32, 0x0004u32, 2),
+            Button::Left => (win32::MOUSEEVENTF_LEFTDOWN, win32::MOUSEEVENTF_LEFTUP, 1),
+            Button::Right => (win32::MOUSEEVENTF_RIGHTDOWN, win32::MOUSEEVENTF_RIGHTUP, 1),
+            Button::Double => (win32::MOUSEEVENTF_LEFTDOWN, win32::MOUSEEVENTF_LEFTUP, 2),
         };
-        if fx && steps > 1 {
-            vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Move {
-                x: start.0,
-                y: start.1,
-            });
-            self.emit_fx_glide(start, (x, y), steps, step_ms, false);
-        }
-        let move_script = format!(
-            "{WIN32_MOUSE_TYPE}\n[VyraInput]::Glide({}, {}, {x}, {y}, {steps}, {step_ms})",
-            start.0, start.1
-        );
-        ps(&move_script)?;
-        *self.last_pos.lock_safe() = Some((x, y));
+        self.glide_native(start, (x, y), fx, false, Some(t0))?;
         if fx && vyra_core::cursor_fx::yielded_since(t0) {
             return Err("Kullanıcı fareye dokundu; işlem durduruldu.".into());
         }
@@ -323,60 +463,48 @@ ConvertTo-Json -InputObject $out -Compress
                 btn: btn_name.into(),
             });
         }
-        let click_script = format!(
-            "{WIN32_MOUSE_TYPE}\nfor ($i=0; $i -lt {reps}; $i++) {{ [VyraInput]::mouse_event({down}, 0, 0, 0, [VyraInput]::TAG); [VyraInput]::mouse_event({up}, 0, 0, 0, [VyraInput]::TAG); Start-Sleep -Milliseconds 35 }}"
-        );
-        ps(&click_script).map(|_| ())
+        for i in 0..reps {
+            win32::mouse_btn(down, 0);
+            std::thread::sleep(Duration::from_millis(12));
+            win32::mouse_btn(up, 0);
+            if i + 1 < reps {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        }
+        Ok(())
     }
 
     fn hover(&self, target: Target) -> BodyResult<()> {
         let (x, y) = self.resolve_target(target)?;
         let fx = vyra_core::cursor_fx::enabled();
-        let prev = *self.last_pos.lock_safe();
-        let start = prev.unwrap_or(((x - 120).max(16), (y - 70).max(16)));
-        let (steps, step_ms) = if fx { Self::glide_params() } else { (1, 0) };
-        if fx && steps > 1 {
-            self.emit_fx_glide(start, (x, y), steps, step_ms, false);
-        }
-        let script = format!(
-            "{WIN32_MOUSE_TYPE}\n[VyraInput]::Glide({}, {}, {x}, {y}, {steps}, {step_ms})",
-            start.0, start.1
-        );
-        let r = ps(&script).map(|_| ());
-        *self.last_pos.lock_safe() = Some((x, y));
-        r
+        let t0 = vyra_core::cursor_fx::mark_action_start();
+        let start = self.current_start((x, y));
+        self.glide_native(start, (x, y), fx, false, Some(t0))
     }
 
     fn drag(&self, from: (i32, i32), to: (i32, i32)) -> BodyResult<()> {
         let fx = vyra_core::cursor_fx::enabled();
-        let steps = if fx { 16 } else { 8 };
+        let t0 = vyra_core::cursor_fx::mark_action_start();
+        win32::set_cursor_pos(from.0, from.1);
+        *self.last_pos.lock_safe() = Some(from);
         if fx {
             vyra_core::cursor_fx::emit(&vyra_core::cursor_fx::FxEvent::Click {
                 x: from.0,
                 y: from.1,
                 btn: "left".into(),
             });
-            self.emit_fx_glide(from, to, steps, 14, true);
         }
-        let script = format!(
-            r#"
-{WIN32_MOUSE_TYPE}
-[VyraInput]::SetCursorPos({}, {}) | Out-Null
-[VyraInput]::mouse_event(0x0002, 0, 0, 0, [VyraInput]::TAG)
-[VyraInput]::Glide({}, {}, {}, {}, {steps}, 14)
-[VyraInput]::mouse_event(0x0004, 0, 0, 0, [VyraInput]::TAG)
-"#,
-            from.0, from.1, from.0, from.1, to.0, to.1
-        );
-        let r = ps(&script).map(|_| ());
-        *self.last_pos.lock_safe() = Some(to);
-        r
+        win32::mouse_btn(win32::MOUSEEVENTF_LEFTDOWN, 0);
+        std::thread::sleep(Duration::from_millis(16));
+        let res = self.glide_native(from, to, fx, true, Some(t0));
+        win32::mouse_btn(win32::MOUSEEVENTF_LEFTUP, 0);
+        res
     }
 
     fn type_text(&self, text: &str) -> BodyResult<()> {
         let escaped = text.replace('\'', "''");
         let script = format!(
-            "Set-Clipboard -Value '{escaped}'; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')"
+            "Set-Clipboard -Value '{escaped}'; Start-Sleep -Milliseconds 30; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('^v')"
         );
         ps(&script).map(|_| ())
     }
@@ -398,6 +526,7 @@ ConvertTo-Json -InputObject $out -Compress
             "escape" | "esc" => "{ESC}".to_string(),
             "backspace" => "{BACKSPACE}".to_string(),
             "delete" | "del" => "{DELETE}".to_string(),
+            "insert" | "ins" => "{INSERT}".to_string(),
             "space" => " ".to_string(),
             "up" => "{UP}".to_string(),
             "down" => "{DOWN}".to_string(),
@@ -405,8 +534,19 @@ ConvertTo-Json -InputObject $out -Compress
             "right" => "{RIGHT}".to_string(),
             "home" => "{HOME}".to_string(),
             "end" => "{END}".to_string(),
-            "pageup" => "{PGUP}".to_string(),
-            "pagedown" => "{PGDN}".to_string(),
+            "pageup" | "pgup" => "{PGUP}".to_string(),
+            "pagedown" | "pgdn" => "{PGDN}".to_string(),
+            "plus" | "add" => "{+}".to_string(),
+            "equal" => "=".to_string(),
+            "minus" | "subtract" => "-".to_string(),
+            "multiply" => "{MULTIPLY}".to_string(),
+            "divide" => "{DIVIDE}".to_string(),
+            k if k.starts_with('f')
+                && k.len() >= 2
+                && k[1..].chars().all(|c| c.is_ascii_digit()) =>
+            {
+                format!("{{{}}}", k.to_ascii_uppercase())
+            }
             k if k.len() == 1 && "+^%~(){}".contains(k) => format!("{{{k}}}"),
             k => k.to_string(),
         };
@@ -420,15 +560,13 @@ ConvertTo-Json -InputObject $out -Compress
     fn scroll(&self, dir: Dir, amount: u32) -> BodyResult<()> {
         let delta = (amount.clamp(1, 20) as i32) * 120;
         let (flag, val) = match dir {
-            Dir::Up => (0x0800u32, delta),
-            Dir::Down => (0x0800u32, -delta),
-            Dir::Right => (0x01000u32, delta),
-            Dir::Left => (0x01000u32, -delta),
+            Dir::Up => (win32::MOUSEEVENTF_WHEEL, delta),
+            Dir::Down => (win32::MOUSEEVENTF_WHEEL, -delta),
+            Dir::Right => (win32::MOUSEEVENTF_HWHEEL, delta),
+            Dir::Left => (win32::MOUSEEVENTF_HWHEEL, -delta),
         };
-        let script = format!(
-            "{WIN32_MOUSE_TYPE}\n[VyraInput]::mouse_event({flag}, 0, 0, {val}, [VyraInput]::TAG)"
-        );
-        ps(&script).map(|_| ())
+        win32::mouse_btn(flag, val);
+        Ok(())
     }
 }
 

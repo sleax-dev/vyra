@@ -33,6 +33,12 @@
       <div id="clientAssist" class="assist-card" hidden></div>
       <div id="clientLinks" class="client-links" hidden></div>
       <p id="clientNote" class="hint"></p>
+      <div class="mem-card" id="mcpBridgeCard" style="margin-top:14px">
+        <div class="head"><b data-i18n="ai.bridgeTitle">Other AI tools (MCP bridge)</b><button id="mcpConnectAll" class="link" type="button" data-i18n="ai.bridgeAll">Connect all installed</button></div>
+        <p class="hint" style="margin:2px 0 8px" data-i18n="ai.bridgeSub">Control Vyra from Antigravity, Claude Code, Cursor, or opencode regardless of which AI is selected above.</p>
+        <ul id="mcpBridgeList" class="list"></ul>
+        <p id="mcpBridgeNote" class="hint"></p>
+      </div>
     </section>
 
     <section class="pane" data-pane="models" hidden>
@@ -52,6 +58,7 @@
       <h2 data-i18n="voice.title">Voice and speech model</h2>
       <p class="sub" data-i18n="voice.sub">Speech runs locally with Whisper. Use Large v3 Turbo if you have a GPU, or Small on standard laptops.</p>
       <div class="row card-row"><span><span data-i18n="voice.always">Always listen</span><small id="alwaysSub" data-i18n="voice.alwaysSub">Starts listening on launch and wakes only on "Hey Vyra"</small></span><button type="button" class="switch" id="always" role="switch" aria-checked="false" data-i18n-aria="voice.always"><i></i></button></div>
+      <div class="row card-row" id="aecRow" hidden><span><span data-i18n="voice.aec">Echo cancellation (PipeWire WebRTC)</span><small data-i18n="voice.aecSub">Filters speaker audio out of Vyra's mic without changing Discord or system defaults.</small></span><button type="button" class="switch" id="echoCancel" role="switch" aria-checked="false" data-i18n-aria="voice.aec"><i></i></button></div>
       <div class="row card-row wake-row">
         <span><span data-i18n="voice.wake">Wake phrase</span><small data-i18n="voice.wakeSub">Vyra wakes only when it hears this phrase. You can change it to any word.</small></span>
         <div class="wake-ctl">

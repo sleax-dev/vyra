@@ -428,6 +428,53 @@ async function loadClients(focusId) {
     $("#clientNote").textContent = "";
   }
   gate();
+  loadMcpBridge().catch(() => {});
+}
+
+async function loadMcpBridge() {
+  const ul = $("#mcpBridgeList");
+  if (!ul) return;
+  const note = $("#mcpBridgeNote");
+  const allBtn = $("#mcpConnectAll");
+  if (allBtn && !allBtn.dataset.bound) {
+    allBtn.dataset.bound = "1";
+    allBtn.onclick = async () => {
+      allBtn.disabled = true;
+      try {
+        const msg = await invoke("toggle_mcp_integration", { clientId: "all", connect: true });
+        if (note) note.textContent = msg;
+      } catch (e) { if (note) note.textContent = String(e); }
+      allBtn.disabled = false;
+      loadMcpBridge().catch(() => {});
+    };
+  }
+  const items = await invoke("mcp_integrations");
+  ul.innerHTML = "";
+  const sorted = [...items].sort((a, b) => (b.installed - a.installed) || (b.connected - a.connected));
+  sorted.forEach((it) => {
+    const li = document.createElement("li");
+    const info = document.createElement("div");
+    info.innerHTML = "<b></b><small style='display:block;opacity:.7'></small>";
+    $("b", info).textContent = it.name;
+    $("small", info).textContent = it.connected
+      ? T("ai.bridgeConnected")
+      : (it.installed ? T("ai.ready") : T("ai.bridgeNotInstalled"));
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = it.connected ? "link" : "ghost";
+    btn.textContent = it.connected ? T("ai.bridgeDisconnect") : T("ai.bridgeConnect");
+    btn.disabled = !it.installed && !it.connected;
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const msg = await invoke("toggle_mcp_integration", { clientId: it.id, connect: !it.connected });
+        if (note) note.textContent = msg;
+      } catch (e) { if (note) note.textContent = String(e); }
+      loadMcpBridge().catch(() => {});
+    };
+    li.append(info, btn);
+    ul.appendChild(li);
+  });
 }
 
 /* ---- 2. Models ---- */
@@ -615,6 +662,31 @@ async function loadVoice() {
   mic.value = cfg.mic || "";
   mic.onchange = () => save({ mic: mic.value || null });
   dd.enhance(mic);
+
+  const aecRow = $("#aecRow"), aecSw = $("#echoCancel");
+  if (aecRow && aecSw) {
+    const avail = await invoke("aec_available").catch(() => false);
+    aecRow.hidden = !avail;
+    if (avail) {
+      aecSw.setAttribute("aria-checked", String(!!cfg.echo_cancel));
+      aecSw.onclick = async () => {
+        const next = aecSw.getAttribute("aria-checked") !== "true";
+        aecSw.disabled = true;
+        try {
+          const applied = await invoke("set_echo_cancel", { enabled: next });
+          aecSw.setAttribute("aria-checked", String(!!applied));
+          if (cfg) cfg.echo_cancel = !!applied;
+          const note = $("#modelNote");
+          if (note) note.textContent = T(applied ? "voice.aecOn" : "voice.aecOff");
+        } catch (e) {
+          const note = $("#modelNote");
+          if (note) note.textContent = String(e);
+        } finally {
+          aecSw.disabled = false;
+        }
+      };
+    }
+  }
 
   const wp = $("#wakePhrase"), wr = $("#wakeReset");
   const syncWakeText = (phrase) => {

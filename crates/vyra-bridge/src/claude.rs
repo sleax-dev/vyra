@@ -76,6 +76,7 @@ impl ClaudeStream {
             .unwrap_or_else(|| std::path::PathBuf::from("claude"));
         let mut child = Command::new(claude_bin)
             .current_dir(work)
+            .env("VYRA_INTERNAL", "1")
             .args([
                 "-p",
                 "--input-format",
@@ -97,7 +98,7 @@ impl ClaudeStream {
                 "--allowedTools",
                 "mcp__vyra",
                 "--disallowedTools",
-                "mcp__vyra__listen",
+                "mcp__vyra__listen,mcp__vyra__vyra_delegate,mcp__vyra__vyra_stop",
                 "--system-prompt",
                 system,
             ])

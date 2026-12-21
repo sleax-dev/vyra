@@ -1,7 +1,8 @@
 //! Vyra MCP sunucusu (stdio).
 //! Araçlar: `listen`, `monitors`, `windows`, `focus_window`, `window_action`, `clipboard`, `snapshot`, `screenshot`,
-//! `click`, `hover`, `drag`, `type_text`, `key`, `scroll`, `open`, `media`, `system`, `memory`, `wait`, `code`, `projects`, `consult`.
-//! Söz girişi: yerel jetonlu kapı (`vyra_core::ipc`).
+//! `click`, `hover`, `drag`, `type_text`, `key`, `scroll`, `open`, `media`, `system`, `memory`, `wait`, `code`, `projects`, `consult`,
+//! `act_batch`, `vyra_status`, `vyra_delegate`, `vyra_stop`.
+//! Söz girişi: yerel jetonlu kapı (`vyra_core::ipc`). Uygulama kontrolü: yerel jetonlu RPC (`vyra_core::control`).
 use vyra_core::LockExt;
 mod code;
 mod connect;
@@ -19,7 +20,67 @@ use vyra_core::{
     ipc, Inbox,
 };
 
-const INSTRUCTIONS: &str = "Vyra OS tools. Prefer headless tools (open, media, system, memory, focus_window, key) before screenshot.";
+const INSTRUCTIONS: &str = "Vyra OS & desktop automation tools (works from any AI client regardless of which AI is selected in Vyra App). Prefer headless tools (open, media, system, memory, focus_window, key) and snapshot+click before screenshot. Batch sequential UI steps (e.g. click + type_text + Enter, or focus_window + key + type_text) into a single `act_batch` call to cut latency. Use vyra_delegate to hand off a high-level manual desktop task to the running Vyra app.";
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct BatchStep {
+    /// Action: focus_window | window_action | open | click | hover | type_text | key | scroll | wait | clipboard_write
+    action: String,
+    /// Target app/window/URL for focus_window/window_action/open, or expected app guard.
+    target: Option<String>,
+    /// Window op when action=window_action: focus|close|minimize|maximize|move|tile_top|tile_bottom|tile_left|tile_right|tile_tl|tile_tr|tile_bl|tile_br.
+    op: Option<String>,
+    /// Expected app guard for click/type_text (or specific app for open).
+    app: Option<String>,
+    /// Snapshot node id (for click/hover).
+    id: Option<u32>,
+    /// Global X (for click/hover).
+    x: Option<i32>,
+    /// Global Y (for click/hover).
+    y: Option<i32>,
+    /// Monitor name (with rx/ry 0..1000).
+    monitor: Option<String>,
+    /// Monitor normalized X (0..1000).
+    rx: Option<u32>,
+    /// Monitor normalized Y (0..1000).
+    ry: Option<u32>,
+    /// Mouse button for click: left|right|double.
+    button: Option<String>,
+    /// Text for type_text or clipboard_write.
+    text: Option<String>,
+    /// Clear field first (Ctrl+A + Backspace) for type_text.
+    clear: Option<bool>,
+    /// Press Enter after type_text.
+    enter: Option<bool>,
+    /// Paste immediately with Ctrl+V after clipboard_write.
+    paste: Option<bool>,
+    /// Key combo for key (e.g. Enter, ctrl+l, Escape).
+    combo: Option<String>,
+    /// Scroll direction: up|down|left|right.
+    direction: Option<String>,
+    /// Scroll steps (default 3).
+    amount: Option<u32>,
+    /// Wait milliseconds (max 2000).
+    ms: Option<u64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct ActBatchArgs {
+    /// 1..=8 ordered atomic steps run in one turn (stops immediately on error, focus loss, or user touch).
+    steps: Vec<BatchStep>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct DelegateArgs {
+    /// Natural-language desktop/manual task to run through the running Vyra app.
+    task: String,
+    /// Calling AI client name for Vyra history (e.g. "antigravity", "claude", "gemini", "opencode").
+    source: Option<String>,
+    /// Wait for Vyra to finish and return its reply (default true).
+    wait: Option<bool>,
+    /// Max seconds to wait when wait=true (default 180, max 600).
+    timeout_secs: Option<u64>,
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 struct ListenArgs {
@@ -77,9 +138,9 @@ struct FocusWindowArgs {
 struct WindowActionArgs {
     /// App, window title, or id.
     target: String,
-    /// focus|close|minimize|maximize|move
+    /// focus|close|minimize|maximize|move|tile_top|tile_bottom|tile_left|tile_right|tile_tl|tile_tr|tile_bl|tile_br
     action: String,
-    /// Target monitor for move.
+    /// Target monitor for move or tile_* (e.g. "DP-1", "DP-2", "sol", "sag", "primary").
     monitor: Option<String>,
 }
 
@@ -218,6 +279,8 @@ struct Vyra {
     progress: Arc<std::sync::Mutex<vyra_core::guard::ProgressGuard>>,
     /// `--dry-run`: yan etkili araçlar hiçbir şey yapmadan "yapılmadı" notu döner (yeni bir istemciyi güvenle denemek için).
     dry: bool,
+    /// `--internal` / `VYRA_INTERNAL=1`: `vyra-app` tarafından kendi iç ajanı için başlatıldı; öz-yineleme engellenir.
+    internal: bool,
     tool_router: ToolRouter<Self>,
 }
 
@@ -433,6 +496,38 @@ fn focus_matches_app(expected_app: &str, focus: &vyra_core::focus::Focus) -> boo
     fc.contains(&fq) || ft.contains(&fq) || (!fc.is_empty() && fq.contains(&fc))
 }
 
+/// Bayat gözlem koruması: son `screenshot`/`snapshot`/`click` anından sonra yeni bir pencere
+/// öne gelip `(x, y)` noktasını kapladıysa (`app` koruması verilmemişken) tıklamayı reddeder.
+fn guard_stale_click(
+    x: i32,
+    y: i32,
+    expected_app: Option<&str>,
+    seen_focus: Option<&str>,
+    cur_focus: Option<&vyra_core::focus::Focus>,
+    wins: &[vyra_core::focus::WindowInfo],
+) -> Result<(), String> {
+    if expected_app.is_some_and(|s| !s.trim().is_empty()) {
+        return Ok(());
+    }
+    let (Some(prev), Some(cur)) = (seen_focus, cur_focus) else {
+        return Ok(());
+    };
+    if prev == cur.id || cur.class.to_lowercase().contains("vyra") {
+        return Ok(());
+    }
+    let covers_xy = wins.iter().any(|w| {
+        w.id == cur.id && !w.minimized && x >= w.x && x < w.x + w.w && y >= w.y && y < w.y + w.h
+    });
+    if covers_xy {
+        return Err(format!(
+            "BAYAT GÖZLEM KORUMASI: son ekrana baktığından beri yeni bir pencere öne geldi ve ({x},{y}) noktası artık {} \"{}\" üstünde; önce `snapshot`/`screenshot` ile kontrol et veya `app` hedefini belirt.",
+            cur.class,
+            cur.caption.chars().take(40).collect::<String>()
+        ));
+    }
+    Ok(())
+}
+
 /// Çapraz platform pano yazma: Linux (wl-copy / xclip), macOS (pbcopy), Windows (PowerShell Set-Clipboard).
 fn clipboard_write(txt: &str) -> Result<(), String> {
     use std::io::Write;
@@ -617,12 +712,18 @@ impl Vyra {
             repeat: Default::default(),
             progress: Default::default(),
             dry: false,
+            internal: false,
             tool_router: Self::tool_router(),
         }
     }
 
     fn with_dry(mut self, dry: bool) -> Self {
         self.dry = dry;
+        self
+    }
+
+    fn with_internal(mut self, internal: bool) -> Self {
+        self.internal = internal;
         self
     }
 
@@ -696,6 +797,31 @@ impl Vyra {
     fn focus_ok(&self) -> Result<(), String> {
         let seen = self.seen.lock_safe().clone();
         vyra_core::focus::verdict(seen.as_deref(), vyra_core::focus::read().as_ref())
+    }
+
+    /// Yıkıcı eylemler (Shift+Delete, terminalde `rm -rf`/`sudo`) için fiziksel onay kartı açar ve
+    /// `runtime.lock` tutmadan kullanıcının tıklama kararını bekler. Günlük eylemlerde çağrılmaz (0 ms).
+    async fn gate_destructive(&self, kind: &str, detail: &str) -> Result<(), String> {
+        if vyra_core::confirm::pending().is_some() {
+            return Err(vyra_core::confirm::INPUT_BLOCKED.into());
+        }
+        let started = vyra_core::cursor_fx::mark_action_start();
+        let p = vyra_core::confirm::request_with_detail(kind, detail)?;
+        let id = p.id.clone();
+        let approved = tokio::task::spawn_blocking(move || {
+            vyra_core::confirm::wait_decision(
+                &id,
+                started,
+                Duration::from_secs(vyra_core::confirm::TTL_SECS),
+            )
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if approved {
+            Ok(())
+        } else {
+            Err("REDDEDİLDİ: kullanıcı fiziksel onay kartını onaylamadı (veya süre doldu); işlem yapılmadı.".into())
+        }
     }
 
     async fn run<T: Send + 'static>(
@@ -785,7 +911,9 @@ impl Vyra {
         )
     }
 
-    #[tool(description = "Window action: focus, close, minimize, maximize, move.")]
+    #[tool(
+        description = "Window action: focus, close, minimize, maximize, move, tile_top, tile_bottom, tile_left, tile_right, tile_tl, tile_tr, tile_bl, tile_br."
+    )]
     async fn window_action(
         &self,
         Parameters(a): Parameters<WindowActionArgs>,
@@ -869,6 +997,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<ScreenshotArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let t_start = std::time::Instant::now();
         let _g = act!(self);
         use base64::Engine;
         // 1:1 doğal çözünürlük yakın çekim (zoom_x, zoom_y verilmişse)
@@ -878,6 +1007,11 @@ impl Vyra {
             return Ok(match self.run(move |b| b.screenshot_crop(region)).await {
                 Ok(s) => {
                     self.saw();
+                    vyra_core::perf::record(
+                        "screenshot_zoom",
+                        t_start.elapsed().as_millis() as u64,
+                        None,
+                    );
                     let max_x = s.origin.0 + (s.width as f64 * s.scale).round() as i32;
                     let max_y = s.origin.1 + (s.height as f64 * s.scale).round() as i32;
                     CallToolResult::success(vec![
@@ -902,6 +1036,11 @@ impl Vyra {
             match self.run(move |b| b.screenshots(mon_arg.as_deref())).await {
                 Ok(shots) => {
                     self.saw();
+                    vyra_core::perf::record(
+                        "screenshot",
+                        t_start.elapsed().as_millis() as u64,
+                        a.monitor.as_deref(),
+                    );
                     // Gözlem kimliği (`since`): TÜM görüntünün tolerans payı olan parmak izi; ekranın herhangi bir
                     // yerindeki değişiklik (bildirim, odaksız pencere) görüntünün yeniden gönderilmesini sağlar.
                     // İlerleme koruması ise yalnız odaktaki pencerenin bölgesini izler: başka yerdeki video ya da
@@ -1075,6 +1214,7 @@ impl Vyra {
         &self,
         Parameters(a): Parameters<SnapshotArgs>,
     ) -> Result<CallToolResult, McpError> {
+        let t_start = std::time::Instant::now();
         let _g = act!(self);
         let max = a.max_nodes.unwrap_or(150) as usize;
         let app_q = a.app.clone();
@@ -1084,8 +1224,10 @@ impl Vyra {
             match self
                 .run(move |b| b.snapshot(app_q.as_deref(), query.as_deref(), max))
                 .await
-                .inspect(|_| self.saw())
-            {
+                .inspect(|_| {
+                    self.saw();
+                    vyra_core::perf::record("snapshot", t_start.elapsed().as_millis() as u64, None);
+                }) {
                 Ok(nodes) if nodes.is_empty() => {
                     #[cfg(target_os = "linux")]
                     let apps = vyra_body::a11y::list_apps().await.unwrap_or_default();
@@ -1159,6 +1301,18 @@ impl Vyra {
             };
             let wins = vyra_core::focus::read_windows();
             if let Err(e) = guard_click_point(gx, gy, a.app.as_deref(), &wins) {
+                return Ok(fail(e));
+            }
+            let seen_id = self.seen.lock_safe().clone();
+            let cur_f = vyra_core::focus::read();
+            if let Err(e) = guard_stale_click(
+                gx,
+                gy,
+                a.app.as_deref(),
+                seen_id.as_deref(),
+                cur_f.as_ref(),
+                &wins,
+            ) {
                 return Ok(fail(e));
             }
             (Target::Xy(gx, gy), Some((gx, gy)))
@@ -1250,6 +1404,15 @@ impl Vyra {
         Parameters(a): Parameters<TypeArgs>,
     ) -> Result<CallToolResult, McpError> {
         dry!(self, "type_text");
+        if let Some(cur) = vyra_core::focus::read() {
+            if let Some((kind, detail)) =
+                vyra_core::confirm::classify_typed_text(&a.text, &cur.class, &cur.caption)
+            {
+                if let Err(e) = self.gate_destructive(kind, &detail).await {
+                    return Ok(fail(e));
+                }
+            }
+        }
         let _g = act!(self);
         if self.repeated(format!("type:{}:{:?}", a.text, a.clear)) {
             return Ok(fail(REPEAT_MSG));
@@ -1322,13 +1485,18 @@ impl Vyra {
     #[tool(description = "Press key/shortcut and return updated focused window/tab title.")]
     async fn key(&self, Parameters(a): Parameters<KeyArgs>) -> Result<CallToolResult, McpError> {
         dry!(self, "key");
-        let _g = act!(self);
         if is_blocked_key(&a.combo) {
             return Ok(fail(format!(
                 "REDDEDİLDİ: \"{}\" sistem kilitleme/oturum kapatma kısayolu engellendi.",
                 a.combo
             )));
         }
+        if let Some((kind, detail)) = vyra_core::confirm::classify_key(&a.combo) {
+            if let Err(e) = self.gate_destructive(kind, &detail).await {
+                return Ok(fail(e));
+            }
+        }
+        let _g = act!(self);
         if let Err(e) = self.focus_ok() {
             return Ok(fail(e));
         }
@@ -1558,6 +1726,477 @@ impl Vyra {
             },
         )
     }
+
+    #[tool(
+        description = "Execute 1..=8 sequential desktop steps in ONE turn (focus_window, open, click, hover, type_text, key, scroll, wait, clipboard_write) with full safety guards; cuts multi-step latency by 2-4x."
+    )]
+    async fn act_batch(
+        &self,
+        Parameters(a): Parameters<ActBatchArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if a.steps.is_empty() {
+            return Ok(fail("act_batch: en az 1 adım ver."));
+        }
+        if a.steps.len() > 8 {
+            return Ok(fail(format!(
+                "act_batch: tek çağrıda en fazla 8 adım desteklenir (verilen: {}).",
+                a.steps.len()
+            )));
+        }
+        // Ön doğrulama: blok içinde engelli tuş veya bilinmeyen işlem varsa tek bir adım bile çalışmadan reddet.
+        let mut destructive: Option<(&'static str, String)> = None;
+        let cur_focus = vyra_core::focus::read();
+        for (idx, st) in a.steps.iter().enumerate() {
+            let act_name = st.action.trim().to_lowercase();
+            match act_name.as_str() {
+                "focus_window" | "window_action" | "open" | "click" | "hover" | "type_text"
+                | "key" | "scroll" | "wait" | "clipboard_write" => {}
+                other => {
+                    return Ok(fail(format!(
+                        "act_batch adım {}: bilinmeyen işlem \"{other}\" (focus_window, window_action, open, click, hover, type_text, key, scroll, wait, clipboard_write)",
+                        idx + 1
+                    )));
+                }
+            }
+            if act_name == "key" {
+                let combo = st.combo.as_deref().unwrap_or("").trim();
+                if combo.is_empty() {
+                    return Ok(fail(format!("act_batch adım {}: combo boş.", idx + 1)));
+                }
+                if is_blocked_key(combo) {
+                    return Ok(fail(format!(
+                        "REDDEDİLDİ (adım {}): \"{combo}\" sistem kilitleme/oturum kapatma kısayolu engellendi.",
+                        idx + 1
+                    )));
+                }
+                if destructive.is_none() {
+                    destructive = vyra_core::confirm::classify_key(combo);
+                }
+            } else if act_name == "type_text" && destructive.is_none() {
+                let txt = st.text.as_deref().unwrap_or("");
+                let (fc, fcap) = cur_focus
+                    .as_ref()
+                    .map(|f| (f.class.as_str(), f.caption.as_str()))
+                    .unwrap_or(("", ""));
+                let tgt_hint = st.app.as_deref().or(st.target.as_deref()).unwrap_or("");
+                destructive = vyra_core::confirm::classify_typed_text(txt, fc, fcap)
+                    .or_else(|| vyra_core::confirm::classify_typed_text(txt, tgt_hint, ""));
+            }
+        }
+        dry!(self, &format!("act_batch ({} adım)", a.steps.len()));
+        if let Some((kind, detail)) = destructive {
+            if let Err(e) = self.gate_destructive(kind, &detail).await {
+                return Ok(fail(e));
+            }
+        }
+        let t_start = std::time::Instant::now();
+        let _g = act!(self);
+        let total = a.steps.len();
+        let mut done_tags: Vec<String> = Vec::with_capacity(total);
+
+        for (idx, st) in a.steps.into_iter().enumerate() {
+            let n = idx + 1;
+            if vyra_core::cursor_fx::yielded_since(_g.started) {
+                return Ok(fail(format!(
+                    "act_batch adım {n}/{total} öncesi durduruldu ({STOPPED_MSG}) | tamamlanan: [{}]",
+                    done_tags.join(", ")
+                )));
+            }
+            if vyra_core::confirm::pending().is_some() {
+                return Ok(fail(format!(
+                    "act_batch adım {n}/{total} öncesi durduruldu ({}) | tamamlanan: [{}]",
+                    vyra_core::confirm::INPUT_BLOCKED,
+                    done_tags.join(", ")
+                )));
+            }
+            let act_name = st.action.trim().to_lowercase();
+            let step_res: Result<(), String> = match act_name.as_str() {
+                "focus_window" => {
+                    let tgt = st
+                        .target
+                        .or(st.app)
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| "target gerekli".to_string());
+                    match tgt {
+                        Ok(t) => match tokio::task::spawn_blocking(move || {
+                            vyra_core::focus::activate_window(&t)
+                        })
+                        .await
+                        {
+                            Ok(Ok(_)) => {
+                                tokio::time::sleep(Duration::from_millis(60)).await;
+                                self.saw();
+                                Ok(())
+                            }
+                            Ok(Err(e)) => Err(e),
+                            Err(e) => Err(e.to_string()),
+                        },
+                        Err(e) => Err(e),
+                    }
+                }
+                "window_action" => {
+                    let tgt = st
+                        .target
+                        .or(st.app)
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| "target gerekli".to_string());
+                    let op = st
+                        .op
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "focus".into());
+                    let mon = st.monitor;
+                    match tgt {
+                        Ok(t) => match tokio::task::spawn_blocking(move || {
+                            vyra_core::focus::window_action(&t, &op, mon.as_deref())
+                        })
+                        .await
+                        {
+                            Ok(Ok(_)) => {
+                                tokio::time::sleep(Duration::from_millis(60)).await;
+                                self.saw();
+                                Ok(())
+                            }
+                            Ok(Err(e)) => Err(e),
+                            Err(e) => Err(e.to_string()),
+                        },
+                        Err(e) => Err(e),
+                    }
+                }
+                "open" => {
+                    let tgt = st
+                        .target
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| "target gerekli".to_string());
+                    let app = st.app;
+                    match tgt {
+                        Ok(t) => match tokio::task::spawn_blocking(move || {
+                            vyra_core::launch::open_with(&t, app.as_deref())
+                        })
+                        .await
+                        {
+                            Ok(Ok(_)) => {
+                                tokio::time::sleep(Duration::from_millis(120)).await;
+                                self.saw();
+                                Ok(())
+                            }
+                            Ok(Err(e)) => Err(e),
+                            Err(e) => Err(e.to_string()),
+                        },
+                        Err(e) => Err(e),
+                    }
+                }
+                "click" => {
+                    self.progress_act();
+                    let expected_app = st.app.or(st.target);
+                    let target = if let Some(id) = st.id {
+                        Ok(Target::Id(id))
+                    } else {
+                        let ms = self.run(|b| b.monitors()).await.ok().unwrap_or_default();
+                        match resolve_xy(&ms, st.monitor.as_deref(), st.rx, st.ry, st.x, st.y) {
+                            Ok((gx, gy)) => {
+                                let wins = vyra_core::focus::read_windows();
+                                guard_click_point(gx, gy, expected_app.as_deref(), &wins)
+                                    .map(|()| Target::Xy(gx, gy))
+                            }
+                            Err(e) => Err(e),
+                        }
+                    };
+                    let button = match st.button.as_deref().unwrap_or("left") {
+                        "left" => Ok(Button::Left),
+                        "right" => Ok(Button::Right),
+                        "double" => Ok(Button::Double),
+                        b => Err(format!("bilinmeyen düğme: {b}")),
+                    };
+                    match (target, button) {
+                        (Ok(t), Ok(b)) => match self.run(move |body| body.click(t, b)).await {
+                            Ok(()) => {
+                                let settle =
+                                    match vyra_core::settings::Settings::load().speed_mode() {
+                                        "deliberate" => 85,
+                                        "balanced" => 55,
+                                        _ => 40,
+                                    };
+                                tokio::time::sleep(Duration::from_millis(settle)).await;
+                                self.saw();
+                                Ok(())
+                            }
+                            Err(e) => Err(e),
+                        },
+                        (Err(e), _) | (_, Err(e)) => Err(e),
+                    }
+                }
+                "hover" => {
+                    let target = if let Some(id) = st.id {
+                        Ok(Target::Id(id))
+                    } else {
+                        let ms = self.run(|b| b.monitors()).await.ok().unwrap_or_default();
+                        resolve_xy(&ms, st.monitor.as_deref(), st.rx, st.ry, st.x, st.y)
+                            .map(|(gx, gy)| Target::Xy(gx, gy))
+                    };
+                    match target {
+                        Ok(t) => self.run(move |body| body.hover(t)).await,
+                        Err(e) => Err(e),
+                    }
+                }
+                "type_text" => {
+                    self.progress_act();
+                    let expected_app = st.app.or(st.target);
+                    let txt = st.text.unwrap_or_default();
+                    let mut res = Ok(());
+                    if let Some(want) = expected_app
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        if let Some(cur) = vyra_core::focus::read() {
+                            if !focus_matches_app(want, &cur) {
+                                res = Err(format!(
+                                    "REDDEDİLDİ (yanlış pencere): odakta \"{want}\" değil, {} \"{}\" var",
+                                    cur.class,
+                                    cur.caption.chars().take(40).collect::<String>()
+                                ));
+                            }
+                        }
+                    }
+                    if res.is_ok() && st.clear.unwrap_or(false) {
+                        res = self.focus_ok();
+                        if res.is_ok() {
+                            res = self.run(|b| b.key("ctrl+a")).await;
+                        }
+                        if res.is_ok() {
+                            res = self.run(|b| b.key("Backspace")).await;
+                        }
+                    }
+                    if res.is_ok() {
+                        let chars: Vec<char> = txt.chars().collect();
+                        for part in chars.chunks(8) {
+                            if let Err(e) = self.focus_ok() {
+                                res = Err(e);
+                                break;
+                            }
+                            if vyra_core::cursor_fx::yielded_since(_g.started) {
+                                res = Err(STOPPED_MSG.into());
+                                break;
+                            }
+                            let chunk: String = part.iter().collect();
+                            if let Err(e) = self.run(move |b| b.type_text(&chunk)).await {
+                                res = Err(e);
+                                break;
+                            }
+                        }
+                    }
+                    if res.is_ok() && st.enter.unwrap_or(false) {
+                        res = self.focus_ok();
+                        if res.is_ok() {
+                            res = self.run(|b| b.key("Enter")).await;
+                        }
+                    }
+                    res
+                }
+                "key" => {
+                    let combo = st.combo.unwrap_or_default();
+                    if let Err(e) = self.focus_ok() {
+                        Err(e)
+                    } else {
+                        self.progress_act();
+                        let c2 = combo.clone();
+                        match self.run(move |b| b.key(&c2)).await {
+                            Ok(()) => {
+                                tokio::time::sleep(Duration::from_millis(55)).await;
+                                self.saw();
+                                Ok(())
+                            }
+                            Err(e) => Err(e),
+                        }
+                    }
+                }
+                "scroll" => {
+                    let dir = match st.direction.as_deref().unwrap_or("down") {
+                        "up" => Ok(Dir::Up),
+                        "down" => Ok(Dir::Down),
+                        "left" => Ok(Dir::Left),
+                        "right" => Ok(Dir::Right),
+                        d => Err(format!("bilinmeyen yön: {d}")),
+                    };
+                    let amt = st.amount.unwrap_or(3);
+                    match dir {
+                        Ok(d) => self.run(move |b| b.scroll(d, amt)).await,
+                        Err(e) => Err(e),
+                    }
+                }
+                "wait" => {
+                    let ms = st.ms.unwrap_or(150).min(2_000);
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                    Ok(())
+                }
+                "clipboard_write" => {
+                    let txt = st.text.unwrap_or_default();
+                    let copied = tokio::task::spawn_blocking(move || clipboard_write(&txt))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| r);
+                    match copied {
+                        Ok(()) if st.paste.unwrap_or(false) => {
+                            if let Err(e) = self.focus_ok() {
+                                Err(e)
+                            } else {
+                                tokio::time::sleep(Duration::from_millis(25)).await;
+                                let combo = if cfg!(target_os = "macos") {
+                                    "cmd+v"
+                                } else {
+                                    "ctrl+v"
+                                };
+                                self.run(move |b| b.key(combo)).await
+                            }
+                        }
+                        Ok(()) => Ok(()),
+                        Err(e) => Err(e),
+                    }
+                }
+                other => Err(format!("bilinmeyen işlem: {other}")),
+            };
+            match step_res {
+                Ok(()) => done_tags.push(format!("{n}:{act_name}")),
+                Err(e) => {
+                    let ms = t_start.elapsed().as_millis() as u64;
+                    vyra_core::perf::record("act_batch_err", ms, Some(&format!("{n}/{total}")));
+                    return Ok(fail(format!(
+                        "act_batch adım {n}/{total} ({act_name}) başarısız: {e} | tamamlanan: [{}]",
+                        done_tags.join(", ")
+                    )));
+                }
+            }
+        }
+        let ms = t_start.elapsed().as_millis() as u64;
+        vyra_core::perf::record("act_batch", ms, Some(&format!("{total}x")));
+        let cur = vyra_core::focus::read()
+            .map(|f| {
+                format!(
+                    " | odak: {} \"{}\" ({})",
+                    f.class,
+                    f.caption.chars().take(55).collect::<String>(),
+                    f.output
+                )
+            })
+            .unwrap_or_default();
+        Ok(text(format!(
+            "tamam ({total}/{total} adım, {ms} ms: {}){cur}",
+            done_tags.join(" → ")
+        )))
+    }
+
+    #[tool(
+        description = "Check if the running Vyra desktop app is online, which AI it uses, and whether it is idle or busy.",
+        annotations(read_only_hint = true)
+    )]
+    async fn vyra_status(&self) -> Result<CallToolResult, McpError> {
+        let perf_line = vyra_core::perf::format_summary();
+        let perf_suffix = if perf_line.is_empty() {
+            String::new()
+        } else {
+            format!("\nGecikme özeti: {perf_line}")
+        };
+        Ok(
+            match tokio::task::spawn_blocking(vyra_core::control::status).await {
+                Ok(Ok(r)) => {
+                    let client = r.client.as_deref().unwrap_or("yok");
+                    let state = if r.busy == Some(true) {
+                        "meşgul"
+                    } else {
+                        "hazır"
+                    };
+                    let pid = r
+                        .pid
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "?".into());
+                    let ver = r.version.as_deref().unwrap_or("?");
+                    text(format!(
+                        "Vyra uygulaması çalışıyor (v{ver}, pid={pid}, durum={state}, uygulama içi AI={client}). Doğrudan vyra masaüstü araçları ve vyra_delegate herhangi bir AI istemcisinden kullanılabilir.{perf_suffix}"
+                    ))
+                }
+                Ok(Err(vyra_core::control::ControlError::NotRunning)) => text(format!(
+                    "Vyra uygulaması şu an çalışmıyor (vyra_delegate kapalı), ancak doğrudan vyra MCP masaüstü araçları (open, windows, snapshot, click, type_text, key, screenshot, media, system, act_batch) kullanılabilir.{perf_suffix}"
+                )),
+                Ok(Err(e)) => fail(format!("Vyra durum kontrolü başarısız: {e}")),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(
+        description = "Delegate a high-level manual/desktop task to the running Vyra app (uses Vyra's fast-path, pill UI, history, and background agent). Works from any AI regardless of which AI is selected in Vyra App."
+    )]
+    async fn vyra_delegate(
+        &self,
+        Parameters(a): Parameters<DelegateArgs>,
+    ) -> Result<CallToolResult, McpError> {
+        if self.internal {
+            return Ok(fail(
+                "REDDEDİLDİ: Zaten Vyra iç oturumundasın; öz-yinelemeyi önlemek için bu görevi doğrudan masaüstü araçlarıyla kendin yap.",
+            ));
+        }
+        dry!(self, "vyra_delegate");
+        let task = a.task.trim().to_string();
+        if task.is_empty() {
+            return Ok(fail("Boş görev gönderilemez."));
+        }
+        if vyra_core::confirm::pending().is_some() {
+            return Ok(fail(vyra_core::confirm::INPUT_BLOCKED));
+        }
+        // ÖNEMLİ: burada `act!` (runtime.lock) ALINMAZ; vyra-app'in iç vyra-mcp süreci masaüstü kilidini alabilmelidir.
+        let source = a.source.clone();
+        let wait = a.wait.unwrap_or(true);
+        let timeout_secs = a.timeout_secs.unwrap_or(180).clamp(5, 600);
+        Ok(
+            match tokio::task::spawn_blocking(move || {
+                vyra_core::control::dispatch(task, source, wait, timeout_secs)
+            })
+            .await
+            {
+                Ok(Ok(r)) => {
+                    let via = r.via.as_deref().unwrap_or(&r.status);
+                    let msg = if r.reply.is_empty() {
+                        format!("[vyra:{via}] {}", r.status)
+                    } else {
+                        format!("[vyra:{via}] {}", r.reply)
+                    };
+                    if r.ok {
+                        text(msg)
+                    } else {
+                        fail(msg)
+                    }
+                }
+                Ok(Err(vyra_core::control::ControlError::NotRunning)) => fail(
+                    "Vyra uygulaması şu an çalışmıyor; bu işi doğrudan vyra MCP masaüstü araçlarıyla (open, windows, snapshot, click, type_text, key, screenshot, media, system) kendin yapabilirsin.",
+                ),
+                Ok(Err(e)) => fail(format!("Vyra'ya iletilemedi: {e}")),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
+
+    #[tool(
+        description = "Immediately stop whatever task the running Vyra app is currently executing."
+    )]
+    async fn vyra_stop(&self) -> Result<CallToolResult, McpError> {
+        if self.internal {
+            return Ok(fail(
+                "REDDEDİLDİ: İç oturum kendi kendini vyra_stop ile durduramaz.",
+            ));
+        }
+        dry!(self, "vyra_stop");
+        vyra_core::cursor_fx::trigger_yield();
+        Ok(
+            match tokio::task::spawn_blocking(vyra_core::control::stop).await {
+                Ok(Ok(r)) => text(r.reply),
+                Ok(Err(vyra_core::control::ControlError::NotRunning)) => {
+                    text("Vyra uygulaması çalışmıyor; aktif masaüstü eylemlerine durdurma işareti gönderildi.")
+                }
+                Ok(Err(e)) => fail(format!("Vyra durdurulamadı: {e}")),
+                Err(e) => fail(e.to_string()),
+            },
+        )
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -1615,6 +2254,9 @@ async fn main() -> anyhow::Result<()> {
     ) {
         std::process::exit(connect::run(&args));
     }
+    if let Some(code) = run_control_cli(&args) {
+        std::process::exit(code);
+    }
     vyra_core::ipc::secure_data_dir();
     let inbox = Arc::new(Inbox::default());
     let gate = Arc::new(std::sync::OnceLock::new());
@@ -1629,11 +2271,14 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("beden kurulamadı: {w}");
     }
     let dry = args.iter().any(|a| a == "--dry-run") || std::env::var_os("VYRA_DRY_RUN").is_some();
+    let internal =
+        args.iter().any(|a| a == "--internal") || std::env::var_os("VYRA_INTERNAL").is_some();
     if dry {
         eprintln!("[vyra] KURU ÇALIŞTIRMA: yan etkili araçlar hiçbir şey yapmaz");
     }
     let r = Vyra::new(inbox, gate, body)
         .with_dry(dry)
+        .with_internal(internal)
         .serve(rmcp::transport::stdio())
         .await?
         .waiting()
@@ -1641,6 +2286,136 @@ async fn main() -> anyhow::Result<()> {
     ipc::unpublish();
     r?;
     Ok(())
+}
+
+/// CLI kontrol alt komutları: `send|ask`, `status`, `stop` (MCP'siz istemciler ve betikler için).
+fn run_control_cli(args: &[String]) -> Option<i32> {
+    match args.first().map(String::as_str) {
+        Some("status") => {
+            let as_json = args.iter().any(|a| a == "--json");
+            let show_perf = args.iter().any(|a| a == "--perf");
+            match vyra_core::control::status() {
+                Ok(r) => {
+                    if as_json {
+                        if show_perf {
+                            println!(
+                                "{}",
+                                serde_json::json!({"control": r, "perf": vyra_core::perf::summary()})
+                            );
+                        } else {
+                            println!("{}", serde_json::to_string(&r).unwrap_or_default());
+                        }
+                    } else {
+                        println!(
+                            "online=true status={} client={} busy={} pid={}",
+                            r.status,
+                            r.client.as_deref().unwrap_or("none"),
+                            r.busy.unwrap_or(false),
+                            r.pid.map(|p| p.to_string()).unwrap_or_else(|| "?".into())
+                        );
+                        if show_perf {
+                            let s = vyra_core::perf::format_summary();
+                            println!(
+                                "perf={}",
+                                if s.is_empty() {
+                                    "(henüz ölçüm yok)"
+                                } else {
+                                    &s
+                                }
+                            );
+                        }
+                    }
+                    Some(0)
+                }
+                Err(e) => {
+                    if as_json {
+                        println!(
+                            "{}",
+                            serde_json::json!({"ok": false, "status": "offline", "reply": e.to_string()})
+                        );
+                    } else {
+                        eprintln!("hata: {e}");
+                    }
+                    Some(1)
+                }
+            }
+        }
+        Some("stop") => {
+            vyra_core::cursor_fx::trigger_yield();
+            match vyra_core::control::stop() {
+                Ok(r) => {
+                    println!("{}", r.reply);
+                    Some(0)
+                }
+                Err(e) => {
+                    eprintln!("hata: {e}");
+                    Some(1)
+                }
+            }
+        }
+        Some("send" | "ask") => {
+            let mut wait = true;
+            let mut timeout_secs = 180u64;
+            let mut source: Option<String> = None;
+            let mut as_json = false;
+            let mut parts: Vec<&str> = Vec::new();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--no-wait" => wait = false,
+                    "--json" => as_json = true,
+                    "--timeout" => {
+                        i += 1;
+                        if let Some(v) = args.get(i).and_then(|s| s.parse::<u64>().ok()) {
+                            timeout_secs = v;
+                        }
+                    }
+                    "--source" => {
+                        i += 1;
+                        source = args.get(i).cloned();
+                    }
+                    other => parts.push(other),
+                }
+                i += 1;
+            }
+            let task = parts.join(" ").trim().to_string();
+            if task.is_empty() {
+                eprintln!(
+                    "kullanım: vyra-mcp send [--no-wait] [--timeout <sn>] [--source <ad>] [--json] <görev>"
+                );
+                return Some(2);
+            }
+            match vyra_core::control::dispatch(
+                task,
+                source.or_else(|| Some("cli".into())),
+                wait,
+                timeout_secs,
+            ) {
+                Ok(r) => {
+                    if as_json {
+                        println!("{}", serde_json::to_string(&r).unwrap_or_default());
+                    } else if !r.reply.is_empty() {
+                        println!("{}", r.reply);
+                    } else {
+                        println!("{}", r.status);
+                    }
+                    Some(i32::from(!r.ok))
+                }
+                Err(e) => {
+                    if as_json {
+                        println!(
+                            "{}",
+                            serde_json::json!({"ok": false, "status": "error", "reply": e.to_string()})
+                        );
+                    } else {
+                        eprintln!("hata: {e}");
+                    }
+                    Some(1)
+                }
+            }
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1829,17 +2604,100 @@ mod tests {
     /// Araç sürümlerinin tek kaynağı: yalnız yan etkisiz araçlar salt-okunur işaretli olmalı.
     #[test]
     fn arac_listesi_ve_salt_okunur_ipucu() {
-        const RO: [&str; 5] = ["monitors", "windows", "snapshot", "screenshot", "projects"];
+        const RO: [&str; 6] = [
+            "monitors",
+            "windows",
+            "snapshot",
+            "screenshot",
+            "projects",
+            "vyra_status",
+        ];
         let tools = Vyra::tool_router().list_all();
         assert_eq!(
             tools.len(),
-            22,
-            "araç sayısı belgelerle (22) tutarlı olmalı"
+            26,
+            "araç sayısı belgelerle (26) tutarlı olmalı"
         );
         for t in &tools {
             let ro = t.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true);
             assert_eq!(ro, RO.contains(&&*t.name), "{}: readOnlyHint", t.name);
         }
+    }
+
+    #[tokio::test]
+    async fn act_batch_bos_fazla_engelli_tus_ve_kuru_mod() {
+        let step = |action: &str, combo: Option<&str>| BatchStep {
+            action: action.into(),
+            target: None,
+            op: None,
+            app: None,
+            id: None,
+            x: None,
+            y: None,
+            monitor: None,
+            rx: None,
+            ry: None,
+            button: None,
+            text: None,
+            clear: None,
+            enter: None,
+            paste: None,
+            combo: combo.map(str::to_string),
+            direction: None,
+            amount: None,
+            ms: Some(10),
+        };
+        let v = vyra_for_test();
+        assert_eq!(
+            v.act_batch(Parameters(ActBatchArgs { steps: vec![] }))
+                .await
+                .unwrap()
+                .is_error,
+            Some(true)
+        );
+        assert_eq!(
+            v.act_batch(Parameters(ActBatchArgs {
+                steps: (0..9).map(|_| step("wait", None)).collect(),
+            }))
+            .await
+            .unwrap()
+            .is_error,
+            Some(true)
+        );
+        // Engelli tuş ön doğrulamada yakalanır (önceki adım bile çalışmaz).
+        let blocked = v
+            .act_batch(Parameters(ActBatchArgs {
+                steps: vec![step("wait", None), step("key", Some("Super+L"))],
+            }))
+            .await
+            .unwrap();
+        assert_eq!(blocked.is_error, Some(true));
+        // Kuru çalıştırmada not döner.
+        let dry_v = vyra_for_test().with_dry(true);
+        let dry_r = dry_v
+            .act_batch(Parameters(ActBatchArgs {
+                steps: vec![step("wait", None)],
+            }))
+            .await
+            .unwrap();
+        assert_ne!(dry_r.is_error, Some(true));
+    }
+
+    #[tokio::test]
+    async fn ic_oturumda_oz_yineleme_engellenir() {
+        let v = vyra_for_test().with_internal(true);
+        let r = v
+            .vyra_delegate(Parameters(DelegateArgs {
+                task: "test".into(),
+                source: None,
+                wait: Some(true),
+                timeout_secs: Some(10),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(r.is_error, Some(true));
+        let r2 = v.vyra_stop().await.unwrap();
+        assert_eq!(r2.is_error, Some(true));
     }
 
     static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -1904,6 +2762,26 @@ mod tests {
         ] {
             assert!(!dry_mutates(t, a), "{t} {a} salt-okunur, çalışmalı");
         }
+    }
+
+    #[test]
+    fn bayat_gozlem_tiklama_korumasi_yeni_pencereyi_yakalar() {
+        let ws = windows();
+        let cur = vyra_core::focus::Focus {
+            id: "{2}".into(),
+            class: "com.ktechpit.whatsie".into(),
+            caption: "WhatsApp — Whatsie".into(),
+            output: "DP-2".into(),
+        };
+        // Odak {1}'den {2}'ye değişti ve (2000, 500) yeni pencerenin üstünde, app verilmedi → engelle!
+        assert!(guard_stale_click(2000, 500, None, Some("{1}"), Some(&cur), &ws).is_err());
+        // app açıkça verilmişse veya odak değişmemişse serbest:
+        assert!(
+            guard_stale_click(2000, 500, Some("WhatsApp"), Some("{1}"), Some(&cur), &ws).is_ok()
+        );
+        assert!(guard_stale_click(2000, 500, None, Some("{2}"), Some(&cur), &ws).is_ok());
+        // Tıklama başka monitördeki eski pencereye ({1}, x=200, y=200) ise engelleme:
+        assert!(guard_stale_click(200, 200, None, Some("{1}"), Some(&cur), &ws).is_ok());
     }
 
     #[tokio::test]

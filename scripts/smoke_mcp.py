@@ -20,12 +20,13 @@ call("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "client
 p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); p.stdin.flush()
 names = sorted(t["name"] for t in call("tools/list")["result"]["tools"])
 EXPECTED = ["monitors", "windows", "focus_window", "window_action", "clipboard", "snapshot", "screenshot", "click", "hover", "drag",
-            "type_text", "key", "scroll", "open", "media", "system", "memory", "wait", "code", "projects", "consult", "listen"]
+            "type_text", "key", "scroll", "open", "media", "system", "memory", "wait", "code", "projects", "consult", "listen",
+            "act_batch", "vyra_status", "vyra_delegate", "vyra_stop"]
 ok(names == sorted(EXPECTED), f"araçlar: {names}")
 # Salt-okunur ipucu yalnız gerçekten yan etkisiz araçlarda olmalı (istemciler buna göre onay isteyebilir).
 by = {t["name"]: t for t in call("tools/list")["result"]["tools"]}
 # wait ve listen bilerek yok: wait ekranın oturmasını beklemek içindir (istemci salt-okunurları paralel çalıştırabilir), listen söz kutusunu boşaltır.
-RO = {"monitors", "windows", "snapshot", "screenshot", "projects"}
+RO = {"monitors", "windows", "snapshot", "screenshot", "projects", "vyra_status"}
 ro = {n for n, t in by.items() if (t.get("annotations") or {}).get("readOnlyHint") is True}
 ok(ro == RO, f"readOnlyHint yalnız salt-okunur araçlarda: {sorted(ro)}")
 
@@ -80,6 +81,21 @@ os.remove(pend)
 r = tool("open", target="vyra-smoke-yok")
 ok("onay kartı" not in r["content"][0]["text"], "onay kalkınca giriş araçları yeniden açıldı")
 
+# Genel yıkıcı eylem kapısı: Shift+Delete fiziksel onay kartı açar; Reddet gelince reddeder (beden yokken bile önce onay ister).
+import threading
+def reject_soon():
+    for _ in range(50):
+        if os.path.exists(pend):
+            pid = open(pend).read().splitlines()[0]
+            open(f"{data}/confirm/decision_{pid}.txt", "w").write("rejected\n")
+            os.remove(pend)
+            return
+        time.sleep(0.05)
+th = threading.Thread(target=reject_soon); th.start()
+r = tool("key", combo="Shift+Delete")
+th.join(timeout=5)
+ok(r.get("isError") is True and "REDDEDİLDİ" in r["content"][0]["text"], "Shift+Delete onay kapısından geçti ve ret ile durduruldu")
+
 p.stdin.close(); p.wait(timeout=5)
 ok(not glob.glob(f"{data}/ipc/*.txt"), "çıkışta ipc dosyası silindi")
 
@@ -96,7 +112,9 @@ q.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized
 def qtool(name, **args): return qcall("tools/call", {"name": name, "arguments": args})["result"]
 for name, args in [("click", {"x": 5, "y": 5}), ("type_text", {"text": "x"}), ("key", {"combo": "Enter"}), ("open", {"target": "x"}),
                    ("system", {"action": "shutdown"}), ("system", {"action": "kill_app", "query": "x"}), ("media", {"action": "pause"}),
-                   ("memory", {"action": "remember", "key": "k", "value": "v"}), ("clipboard", {"action": "write", "text": "x"})]:
+                   ("memory", {"action": "remember", "key": "k", "value": "v"}), ("clipboard", {"action": "write", "text": "x"}),
+                   ("act_batch", {"steps": [{"action": "wait", "ms": 10}]}),
+                   ("vyra_delegate", {"task": "test"}), ("vyra_stop", {})]:
     r = qtool(name, **args)
     ok(not r.get("isError") and r["content"][0]["text"].startswith("DRY RUN"), f"--dry-run: {name} {args.get('action', '')} yapılmadı notu döndü")
 ok(not os.path.exists(f"{data2}/confirm/pending.txt"), "--dry-run: kapatma onay kartı istemedi")
@@ -107,14 +125,39 @@ r = qtool("memory", action="list")
 ok(not r["content"][0]["text"].startswith("DRY RUN"), "--dry-run: memory list gerçekten çalıştı")
 q.stdin.close()
 
+# --internal: öz-yineleme engeli (vyra-app kendi oturumunda vyra_delegate/vyra_stop çağıramaz).
+data3 = tempfile.mkdtemp(prefix="vyra-smoke-int-")
+qi = subprocess.Popen(["target/debug/vyra-mcp", "--internal"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                      stderr=subprocess.DEVNULL, text=True, env={"VYRA_DATA_DIR": data3, "PATH": "/usr/bin"})
+def qicall(method, params=None):
+    global _id; _id += 1
+    qi.stdin.write(json.dumps({"jsonrpc": "2.0", "id": _id, "method": method, "params": params or {}}) + "\n"); qi.stdin.flush()
+    return json.loads(qi.stdout.readline())
+qicall("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "smoke", "version": "0"}})
+qi.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); qi.stdin.flush()
+r_int = qicall("tools/call", {"name": "vyra_delegate", "arguments": {"task": "test"}})["result"]
+ok(r_int.get("isError") is True and "REDDEDİLDİ" in r_int["content"][0]["text"], "--internal: vyra_delegate öz-yineleme reddedildi")
+r_int2 = qicall("tools/call", {"name": "vyra_stop", "arguments": {}})["result"]
+ok(r_int2.get("isError") is True and "REDDEDİLDİ" in r_int2["content"][0]["text"], "--internal: vyra_stop öz-yineleme reddedildi")
+qi.stdin.close(); qi.wait(timeout=5)
 
 # connect/disconnect: sahte HOME'da; --yes olmadan yazmaz, --yes ile yedekli yazar, yalnız `vyra` anahtarını siler.
 home = tempfile.mkdtemp(prefix="vyra-smoke-home-")
 gem = f"{home}/.gemini/settings.json"
+agy_cfg = f"{home}/.gemini/config/mcp_config.json"
 def cli(*a):
     r = subprocess.run(["target/debug/vyra-mcp", *a], capture_output=True, text=True, env={"HOME": home, "PATH": "/usr/bin"})
     return r.returncode, r.stdout + r.stderr
-os.makedirs(f"{home}/.gemini"); open(gem, "w").write('{"theme": "x", "mcpServers": {"baska": {"command": "y"}}}')
+os.makedirs(f"{home}/.gemini/config"); open(gem, "w").write('{"theme": "x", "mcpServers": {"baska": {"command": "y"}}}')
+open(agy_cfg, "w").write('{"mcpServers": {"desktop": {"command": "python3"}}}')
+c, o = cli("connect", "antigravity", "--yes")
+ac = json.load(open(agy_cfg))
+ok(c == 0 and ac["mcpServers"]["vyra"]["command"].endswith("vyra-mcp") and ac["mcpServers"]["desktop"]["command"] == "python3",
+   "connect antigravity --yes: vyra eklendi, mevcut desktop korundu")
+c, o = cli("disconnect", "antigravity", "--yes")
+ac = json.load(open(agy_cfg))
+ok(c == 0 and "vyra" not in ac["mcpServers"] and ac["mcpServers"]["desktop"]["command"] == "python3",
+   "disconnect antigravity --yes: yalnız vyra çıkarıldı")
 c, o = cli("connect", "gemini")
 ok(c == 0 and "--yes" in o and "vyra" not in open(gem).read(), "connect (--yes yok): yalnız plan gösterdi, dosya değişmedi")
 c, o = cli("connect", "gemini", "--yes")

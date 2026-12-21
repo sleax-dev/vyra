@@ -36,8 +36,14 @@ pub fn set_settings(s: Settings, st: State<'_, App>, app: AppHandle) -> Result<(
     let prev = Settings::load();
     s.save()?;
     invalidate_cache();
-    // Mikrofon, dil veya Whisper modeli değiştiyse ve dinleme açıksa anında yeni ayarla yeniden başlat.
-    let voice_changed = prev.mic != s.mic || prev.lang != s.lang || prev.model != s.model;
+    // Mikrofon, yankı iptali, dil veya Whisper modeli değiştiyse ve dinleme açıksa anında yeni ayarla yeniden başlat.
+    let voice_changed = prev.mic != s.mic
+        || prev.echo_cancel != s.echo_cancel
+        || prev.lang != s.lang
+        || prev.model != s.model;
+    if prev.echo_cancel && !s.echo_cancel {
+        crate::aec::disable();
+    }
     if voice_changed && st.voice.lock_safe().is_some() {
         st.voice.lock_safe().take();
         if let Err(e) = voice_start(st.clone(), app.clone()) {
@@ -94,6 +100,31 @@ pub fn list_models() -> Vec<ModelInfo> {
 #[tauri::command]
 pub fn list_mics() -> Vec<String> {
     vyra_audio::input_devices()
+}
+
+#[tauri::command]
+pub fn aec_available() -> bool {
+    crate::aec::is_available()
+}
+
+/// PipeWire WebRTC yankı iptalini (opt-in) açıp kapatır; dinleme açıksa anında yeni kaynağa geçer.
+#[tauri::command]
+pub fn set_echo_cancel(enabled: bool, st: State<'_, App>, app: AppHandle) -> Result<bool, String> {
+    if enabled {
+        crate::aec::enable()?;
+    } else {
+        crate::aec::disable();
+    }
+    let mut s = Settings::load();
+    s.echo_cancel = enabled;
+    s.save()?;
+    if st.voice.lock_safe().is_some() {
+        st.voice.lock_safe().take();
+        if let Err(e) = voice_start(st, app) {
+            eprintln!("[vyra] yankı iptali değişimi sonrası ses yeniden başlatılamadı: {e}");
+        }
+    }
+    Ok(enabled)
 }
 
 /// Kullanıcı onayından sonra çağrılır; SHA-256 doğrulanır, ilerleme `model-progress` olayıyla gider.
@@ -1157,6 +1188,51 @@ fn assemble(
     }
 }
 
+/// Ayara göre mikrofon akışını açar; `echo_cancel` açıksa (ve özel mikrofon seçili değilse)
+/// PipeWire WebRTC AEC sanal kaynağını dener, hata olursa sessizce normal mikrofona düşer.
+fn open_mic_stream(
+    settings: &Settings,
+) -> Result<(vyra_audio::Listener, mpsc::Receiver<Vec<f32>>), String> {
+    if settings.echo_cancel && settings.mic.is_none() && crate::aec::is_available() {
+        match crate::aec::enable() {
+            Ok(src) => {
+                // Doğrudan cpal aygıt listesinde görünüyorsa adıyla aç; değilse PIPEWIRE_NODE/PULSE_SOURCE
+                // üzerinden yalnızca akış açılışı boyunca yönlendir ve hemen geri al.
+                if let Some(dev) = vyra_audio::input_devices()
+                    .into_iter()
+                    .find(|d| d.eq_ignore_ascii_case(src) || d.contains("VyraAEC"))
+                {
+                    if let Ok(pair) = vyra_audio::listen(Some(&dev)) {
+                        return Ok(pair);
+                    }
+                }
+                let prev_pw = std::env::var_os("PIPEWIRE_NODE");
+                let prev_pa = std::env::var_os("PULSE_SOURCE");
+                std::env::set_var("PIPEWIRE_NODE", src);
+                std::env::set_var("PULSE_SOURCE", src);
+                let res = vyra_audio::listen(None);
+                match prev_pw {
+                    Some(v) => std::env::set_var("PIPEWIRE_NODE", v),
+                    None => std::env::remove_var("PIPEWIRE_NODE"),
+                }
+                match prev_pa {
+                    Some(v) => std::env::set_var("PULSE_SOURCE", v),
+                    None => std::env::remove_var("PULSE_SOURCE"),
+                }
+                if let Ok(pair) = res {
+                    return Ok(pair);
+                }
+            }
+            Err(e) => {
+                eprintln!("[vyra] yankı iptali başlatılamadı, normal mikrofona dönülüyor: {e}")
+            }
+        }
+    } else if !settings.echo_cancel {
+        crate::aec::disable();
+    }
+    vyra_audio::listen(settings.mic.as_deref()).map_err(|e| e.to_string())
+}
+
 /// Sesli oturumu açar: mikrofon açık kalır, her cümle bitince metne çevrilip ajana gider.
 #[tauri::command]
 pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
@@ -1166,7 +1242,7 @@ pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
     let settings = Settings::load();
     let model =
         pick_model(&settings).ok_or("Ses modeli yüklü değil (ayarlar: ses modeli indir)")?;
-    let (listener, rx) = vyra_audio::listen(settings.mic.as_deref()).map_err(|e| e.to_string())?;
+    let (listener, rx) = open_mic_stream(&settings)?;
     let (stop, muted) = (
         Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicBool::new(false)),
@@ -1276,6 +1352,7 @@ pub fn voice_start(st: State<'_, App>, app: AppHandle) -> Result<(), String> {
 pub fn voice_stop(st: State<'_, App>, app: AppHandle) {
     st.epoch.fetch_add(1, Ordering::SeqCst);
     st.voice.lock_safe().take();
+    crate::aec::disable();
     disengage(&app);
     emit_voice(&app, false, false, "stop");
 }

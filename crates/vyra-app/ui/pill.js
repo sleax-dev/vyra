@@ -268,10 +268,18 @@ $("kbd").onclick = voiceOff;
 $("mute").onclick = () => invoke("voice_mute", { on: !st.muted });
 $("stop").onclick = () => invoke("stop");
 /* Onay kartı: model değil kullanıcı karar verir; onay ancak fiziksel fare tıklamasıyla geçer (arka uç doğrular). */
-const ASK = { poweroff: "Bilgisayar kapatılsın mı?", reboot: "Bilgisayar yeniden başlatılsın mı?" };
+const ASK = {
+  poweroff: "Bilgisayar kapatılsın mı?",
+  reboot: "Bilgisayar yeniden başlatılsın mı?",
+  permanent_delete: "Kalıcı silme onaylansın mı?",
+  admin_command: "Yönetici komutu onaylansın mı?",
+  destructive_command: "Yıkıcı komut onaylansın mı?",
+};
 let askT;
 listen("confirm-ask", ({ payload }) => {
-  st.ask = payload; $("asktxt").textContent = ASK[payload.action] || "İşlem onaylansın mı?";
+  st.ask = payload;
+  const base = ASK[payload.action] || "İşlem onaylansın mı?";
+  $("asktxt").textContent = payload.detail ? `${base} (${payload.detail})` : base;
   clearTimeout(askT); askT = setTimeout(() => { st.ask = null; render(); }, payload.secs * 1000);
   render();
 });

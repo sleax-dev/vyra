@@ -61,6 +61,8 @@ pub struct Settings {
     pub instructions: String,
     /// Mikrofon aygıtı adı (boşsa sistem varsayılanı).
     pub mic: Option<String>,
+    /// PipeWire WebRTC yankı iptali (Linux, isteğe bağlı; varsayılan kapalı). Sistem varsayılan ses cihazını değiştirmez.
+    pub echo_cancel: bool,
     /// Mikrofon hep açık: sessiz kalınca (5 dk) dinlemeyi kapatma; uygulama açılınca dinlemeye başla.
     pub always_listen: bool,
     /// Uyanma sözü (varsayılan `"Hey Vyra"`). Boşsa `"Hey Vyra"` kullanılır; kullanıcı kendi dilinde özelleştirebilir (örn. `"Cano"`).
@@ -116,6 +118,7 @@ impl Default for Settings {
             allow_commands: false,
             instructions: String::new(),
             mic: None,
+            echo_cancel: false,
             always_listen: true,
             wake_phrase: DEFAULT_WAKE.into(),
             followup_secs: 15,
@@ -288,6 +291,10 @@ mod tests {
         assert_eq!(s.routing, "auto");
         assert_eq!(s.wake_word(), "Hey Vyra");
         assert!(s.cursor_fx, "canlı imleç efekti varsayılan açık olmalı");
+        assert!(
+            !s.echo_cancel,
+            "yankı iptali varsayılan kapalı (opt-in) olmalı"
+        );
         assert!(s.projects.is_empty() && !s.allow_commands);
         let custom = Settings {
             wake_phrase: "  Cano  ".into(),

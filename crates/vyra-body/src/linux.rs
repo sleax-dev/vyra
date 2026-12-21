@@ -18,18 +18,15 @@ pub struct LinuxBody {
     kbd: Mutex<VirtualDevice>,
     ptr: Mutex<VirtualDevice>,
     wheel: Mutex<VirtualDevice>,
-    keymap: Mutex<Km>,
-    /// Önbellekli ekran sınır kutusu (monitör değişince en geç 2 sn içinde yenilenir).
+    /// Önceden indekslenmiş karakter → (tuş, modifier) haritası (O(1) yazma; keymap her harfte taranmaz).
+    char_map: std::collections::HashMap<char, (KeyCode, Vec<KeyCode>)>,
+    /// Önbellekli ekran sınır kutusu (monitör değişince en geç 3 sn içinde yenilenir).
     bounds: Mutex<(std::time::Instant, Bounds)>,
     /// Son bilinen imleç konumu (`balanced`/`deliberate` modlarında akıcı imleç hareketi için).
     last_pos: Mutex<Option<(i32, i32)>>,
     /// Son `snapshot`taki öğe numarası → tıklama merkezi.
     centers: Mutex<crate::a11y::Centers>,
 }
-
-/// xkbcommon anahtar haritası ham işaretçi taşır; erişim her zaman Mutex altında olduğundan iş parçacıkları arası taşımak güvenli.
-struct Km(xkb::Keymap);
-unsafe impl Send for Km {}
 
 fn io<T>(r: std::io::Result<T>) -> BodyResult<T> {
     r.map_err(|e| {
@@ -85,12 +82,13 @@ impl LinuxBody {
             xkb::KEYMAP_COMPILE_NO_FLAGS,
         )
         .ok_or_else(|| format!("klavye düzeni derlenemedi: {layout} {variant}"))?;
+        let char_map = build_char_map(&keymap);
         sleep(Duration::from_millis(300));
         Ok(Self {
             kbd: Mutex::new(kbd),
             ptr: Mutex::new(ptr),
             wheel: Mutex::new(wheel),
-            keymap: Mutex::new(Km(keymap)),
+            char_map,
             bounds: Mutex::new((std::time::Instant::now(), bounds)),
             last_pos: Mutex::new(None),
             centers: Mutex::new(Default::default()),
@@ -239,22 +237,29 @@ impl LinuxBody {
         io(d.emit(&[*KeyEvent::new(b, 0)]))
     }
 
-    /// Klavye düzeninde olmayan karakterler (emoji, sembol) veya uzun metin hızlı yapıştırma için pano.
+    /// Klavye düzeninde olmayan karakterler (emoji, sembol) veya uzun metin hızlı yapıştırma için pano (`wl-copy` → `xclip`).
     fn paste_chunk(&self, text: &str) -> BodyResult<()> {
         use std::io::Write;
         use std::process::{Command, Stdio};
-        let mut child = Command::new("wl-copy")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("wl-copy başlatılamadı: {e}"))?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(text.as_bytes())
-                .map_err(|e| e.to_string())?;
-        }
-        let _ = child.wait();
+        let copy_with = |prog: &str, args: &[&str]| -> Result<(), String> {
+            let mut child = Command::new(prog)
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("{prog} başlatılamadı: {e}"))?;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin
+                    .write_all(text.as_bytes())
+                    .map_err(|e| e.to_string())?;
+            }
+            let st = child.wait().map_err(|e| e.to_string())?;
+            st.success()
+                .then_some(())
+                .ok_or_else(|| format!("{prog} başarısız"))
+        };
+        copy_with("wl-copy", &[]).or_else(|_| copy_with("xclip", &["-selection", "clipboard"]))?;
         sleep(Duration::from_millis(25));
         self.press(&[KeyCode::KEY_V], &[KeyCode::KEY_LEFTCTRL])
     }
@@ -273,33 +278,38 @@ impl LinuxBody {
     }
 
     fn lookup_char(&self, ch: char) -> Option<(KeyCode, Vec<KeyCode>)> {
-        let want = ch as u32;
-        let km = self.keymap.lock_safe();
-        let km = &km.0;
-        for kc in km.min_keycode().raw()..=km.max_keycode().raw() {
-            let key = xkb::Keycode::new(kc);
-            if kc < 8 || km.num_layouts_for_key(key) == 0 {
-                continue;
-            }
-            for level in 0..km.num_levels_for_key(key, 0) {
-                if km
-                    .key_get_syms_by_level(key, 0, level)
-                    .iter()
-                    .any(|s| xkb::keysym_to_utf32(*s) == want)
-                {
-                    let mods = match level {
-                        0 => vec![],
-                        1 => vec![KeyCode::KEY_LEFTSHIFT],
-                        2 => vec![KeyCode::KEY_RIGHTALT],
-                        3 => vec![KeyCode::KEY_LEFTSHIFT, KeyCode::KEY_RIGHTALT],
-                        _ => continue,
-                    };
-                    return Some((KeyCode::new((kc - 8) as u16), mods));
+        self.char_map.get(&ch).cloned()
+    }
+}
+
+/// XKB klavye düzeninden tüm yazılabilir karakterleri bir kez O(1) haritaya çıkarır.
+fn build_char_map(km: &xkb::Keymap) -> std::collections::HashMap<char, (KeyCode, Vec<KeyCode>)> {
+    let mut map = std::collections::HashMap::with_capacity(256);
+    for kc in km.min_keycode().raw()..=km.max_keycode().raw() {
+        let key = xkb::Keycode::new(kc);
+        if kc < 8 || km.num_layouts_for_key(key) == 0 {
+            continue;
+        }
+        for level in 0..km.num_levels_for_key(key, 0) {
+            let mods = match level {
+                0 => vec![],
+                1 => vec![KeyCode::KEY_LEFTSHIFT],
+                2 => vec![KeyCode::KEY_RIGHTALT],
+                3 => vec![KeyCode::KEY_LEFTSHIFT, KeyCode::KEY_RIGHTALT],
+                _ => continue,
+            };
+            for &sym in km.key_get_syms_by_level(key, 0, level) {
+                let u = xkb::keysym_to_utf32(sym);
+                if u != 0 {
+                    if let Some(ch) = char::from_u32(u) {
+                        map.entry(ch)
+                            .or_insert_with(|| (KeyCode::new((kc - 8) as u16), mods.clone()));
+                    }
                 }
             }
         }
-        None
     }
+    map
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -550,13 +560,197 @@ fn keyboard_layout() -> (String, String) {
     )
 }
 
-/// Etkin monitörler listesi (`kscreen-doctor -j`).
+/// Etkin monitörler listesi (3 sn önbellekli): KDE (`kscreen-doctor`), Hyprland (`hyprctl`),
+/// Sway (`swaymsg`), X11 (`xrandr`) sırasıyla denenir.
 pub fn list_monitors() -> BodyResult<Vec<Monitor>> {
+    static CACHE: Mutex<Option<(std::time::Instant, Vec<Monitor>)>> = Mutex::new(None);
+    {
+        let c = CACHE.lock_safe();
+        if let Some((t, ref ms)) = *c {
+            if t.elapsed() < Duration::from_secs(3) && !ms.is_empty() {
+                return Ok(ms.clone());
+            }
+        }
+    }
+    let ms = try_kscreen()
+        .or_else(|_| try_hyprctl_monitors())
+        .or_else(|_| try_sway_monitors())
+        .or_else(|_| try_xrandr_monitors())
+        .map_err(|_| {
+            "monitörler okunamadı (kscreen-doctor, hyprctl, swaymsg veya xrandr gerekir)"
+                .to_string()
+        })?;
+    *CACHE.lock_safe() = Some((std::time::Instant::now(), ms.clone()));
+    Ok(ms)
+}
+
+fn try_kscreen() -> BodyResult<Vec<Monitor>> {
     let out = std::process::Command::new("kscreen-doctor")
         .arg("-j")
         .output()
-        .map_err(|_| "monitörler okunamadı (kscreen-doctor yok)".to_string())?;
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("kscreen-doctor başarısız".into());
+    }
     monitors_from_kscreen(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn try_hyprctl_monitors() -> BodyResult<Vec<Monitor>> {
+    let out = std::process::Command::new("hyprctl")
+        .args(["monitors", "-j"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("hyprctl başarısız".into());
+    }
+    monitors_from_hyprctl(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn try_sway_monitors() -> BodyResult<Vec<Monitor>> {
+    let out = std::process::Command::new("swaymsg")
+        .args(["-t", "get_outputs"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("swaymsg başarısız".into());
+    }
+    monitors_from_sway(&String::from_utf8_lossy(&out.stdout))
+}
+
+fn try_xrandr_monitors() -> BodyResult<Vec<Monitor>> {
+    let out = std::process::Command::new("xrandr")
+        .arg("--query")
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("xrandr başarısız".into());
+    }
+    monitors_from_xrandr(&String::from_utf8_lossy(&out.stdout))
+}
+
+pub fn monitors_from_hyprctl(json: &str) -> BodyResult<Vec<Monitor>> {
+    let arr: Vec<serde_json::Value> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for o in arr {
+        if o["disabled"].as_bool() == Some(true) {
+            continue;
+        }
+        let sc = o["scale"].as_f64().unwrap_or(1.0).max(0.1);
+        let name = o["name"].as_str().unwrap_or("Ekran").to_string();
+        let x = o["x"].as_i64().unwrap_or(0) as i32;
+        let y = o["y"].as_i64().unwrap_or(0) as i32;
+        let w = (o["width"].as_f64().unwrap_or(0.0) / sc).round() as i32;
+        let h = (o["height"].as_f64().unwrap_or(0.0) / sc).round() as i32;
+        if w <= 0 || h <= 0 {
+            continue;
+        }
+        // Hyprland transform 1/3/5/7 = 90°/270° dikey döndürme.
+        let rot = matches!(o["transform"].as_i64().unwrap_or(0), 1 | 3 | 5 | 7);
+        let (width, height) = if rot { (h, w) } else { (w, h) };
+        let primary = o["focused"].as_bool() == Some(true);
+        out.push(Monitor {
+            name,
+            x,
+            y,
+            width,
+            height,
+            primary,
+        });
+    }
+    if out.is_empty() {
+        return Err("etkin ekran bulunamadı".into());
+    }
+    if !out.iter().any(|m| m.primary) {
+        out[0].primary = true;
+    }
+    Ok(out)
+}
+
+pub fn monitors_from_sway(json: &str) -> BodyResult<Vec<Monitor>> {
+    let arr: Vec<serde_json::Value> = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for o in arr {
+        if o["active"].as_bool() != Some(true) {
+            continue;
+        }
+        let name = o["name"].as_str().unwrap_or("Ekran").to_string();
+        let r = &o["rect"];
+        let x = r["x"].as_i64().unwrap_or(0) as i32;
+        let y = r["y"].as_i64().unwrap_or(0) as i32;
+        let width = r["width"].as_i64().unwrap_or(0) as i32;
+        let height = r["height"].as_i64().unwrap_or(0) as i32;
+        if width <= 0 || height <= 0 {
+            continue;
+        }
+        let primary = o["focused"].as_bool() == Some(true);
+        out.push(Monitor {
+            name,
+            x,
+            y,
+            width,
+            height,
+            primary,
+        });
+    }
+    if out.is_empty() {
+        return Err("etkin ekran bulunamadı".into());
+    }
+    if !out.iter().any(|m| m.primary) {
+        out[0].primary = true;
+    }
+    Ok(out)
+}
+
+/// `xrandr --query` çıktısından bağlı ekranları ayırır (örn. `DP-2 connected primary 1920x1080+1080+0`).
+pub fn monitors_from_xrandr(text: &str) -> BodyResult<Vec<Monitor>> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if !line.contains(" connected") {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let Some(&name) = parts.first() else { continue };
+        let primary = parts.contains(&"primary");
+        let geom = parts.iter().find(|p| p.contains('x') && p.contains('+'));
+        let Some(&g) = geom else { continue };
+        let (wh, xy) = match g.split_once('+') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let (w_s, h_s) = match wh.split_once('x') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let (x_s, y_s) = match xy.split_once('+') {
+            Some(pair) => pair,
+            None => continue,
+        };
+        let (Ok(width), Ok(height), Ok(x), Ok(y)) = (
+            w_s.parse::<i32>(),
+            h_s.parse::<i32>(),
+            x_s.parse::<i32>(),
+            y_s.parse::<i32>(),
+        ) else {
+            continue;
+        };
+        if width > 0 && height > 0 {
+            out.push(Monitor {
+                name: name.to_string(),
+                x,
+                y,
+                width,
+                height,
+                primary,
+            });
+        }
+    }
+    if out.is_empty() {
+        return Err("xrandr etkin ekran bulamadı".into());
+    }
+    if !out.iter().any(|m| m.primary) {
+        out[0].primary = true;
+    }
+    Ok(out)
 }
 
 pub fn monitors_from_kscreen(json: &str) -> BodyResult<Vec<Monitor>> {
@@ -599,7 +793,7 @@ pub fn monitors_from_kscreen(json: &str) -> BodyResult<Vec<Monitor>> {
     Ok(out)
 }
 
-/// Ekran sınır kutusu: VYRA_SCREEN="x,y,w,h", sonra KDE (`kscreen-doctor -j`).
+/// Ekran sınır kutusu: VYRA_SCREEN="x,y,w,h", sonra önbellekli `list_monitors()`.
 fn screen_bounds() -> BodyResult<Bounds> {
     if let Ok(s) = std::env::var("VYRA_SCREEN") {
         let v: Vec<i32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
@@ -607,11 +801,19 @@ fn screen_bounds() -> BodyResult<Bounds> {
             return Ok((x, y, w, h));
         }
     }
-    let out = std::process::Command::new("kscreen-doctor")
-        .arg("-j")
-        .output()
+    let ms = list_monitors()
         .map_err(|_| "ekran düzeni okunamadı: VYRA_SCREEN=x,y,w,h ver".to_string())?;
-    bounds_from_kscreen(&String::from_utf8_lossy(&out.stdout))
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for m in ms {
+        x0 = x0.min(m.x);
+        y0 = y0.min(m.y);
+        x1 = x1.max(m.x + m.width);
+        y1 = y1.max(m.y + m.height);
+    }
+    if x1 <= x0 || y1 <= y0 {
+        return Err("etkin ekran bulunamadı".into());
+    }
+    Ok((x0, y0, x1 - x0, y1 - y0))
 }
 
 pub fn bounds_from_kscreen(json: &str) -> BodyResult<Bounds> {
@@ -704,10 +906,10 @@ impl Body for LinuxBody {
                 return self.capture_all(&ms);
             }
             if let Some(m) = resolve_monitor(&ms, req, active_out.as_deref()) {
-                return Ok(vec![crate::shot::capture_region(
+                return Ok(vec![crate::shot::capture_screen(
                     bounds,
-                    Some((m.x, m.y, m.width, m.height)),
-                    Some(m.name.clone()),
+                    (m.x, m.y, m.width, m.height),
+                    &m.name,
                 )?]);
             }
             return Ok(vec![crate::shot::capture_region(bounds, None, None)?]);
@@ -718,19 +920,19 @@ impl Body for LinuxBody {
         match s.vision_mode() {
             "active" => {
                 if let Some(m) = resolve_monitor(&ms, "auto", active_out.as_deref()) {
-                    return Ok(vec![crate::shot::capture_region(
+                    return Ok(vec![crate::shot::capture_screen(
                         bounds,
-                        Some((m.x, m.y, m.width, m.height)),
-                        Some(m.name.clone()),
+                        (m.x, m.y, m.width, m.height),
+                        &m.name,
                     )?]);
                 }
             }
             "pill" => {
                 if let Some(m) = resolve_monitor(&ms, s.monitor_mode(), active_out.as_deref()) {
-                    return Ok(vec![crate::shot::capture_region(
+                    return Ok(vec![crate::shot::capture_screen(
                         bounds,
-                        Some((m.x, m.y, m.width, m.height)),
-                        Some(m.name.clone()),
+                        (m.x, m.y, m.width, m.height),
+                        &m.name,
                     )?]);
                 }
             }
@@ -986,6 +1188,26 @@ mod tests {
     fn kscreen_olcek_mantiksal_boyutu_verir() {
         let j = r#"{"outputs":[{"name":"eDP-1","enabled":true,"priority":1,"pos":{"x":0,"y":0},"size":{"width":3840,"height":2160},"scale":2.0}]}"#;
         assert_eq!(bounds_from_kscreen(j).unwrap(), (0, 0, 1920, 1080));
+    }
+
+    #[test]
+    fn hyprland_sway_xrandr_monitor_ayristirma() {
+        let hypr = r#"[{"name":"DP-1","x":0,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":1,"focused":false},{"name":"DP-2","x":1080,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":0,"focused":true}]"#;
+        let hm = monitors_from_hyprctl(hypr).unwrap();
+        assert_eq!(hm.len(), 2);
+        assert_eq!((hm[0].width, hm[0].height), (1080, 1920));
+        assert!(hm[1].primary);
+
+        let sway = r#"[{"name":"eDP-1","active":true,"focused":true,"rect":{"x":0,"y":0,"width":1920,"height":1080}},{"name":"HDMI-1","active":false,"rect":{"x":0,"y":0,"width":0,"height":0}}]"#;
+        let sm = monitors_from_sway(sway).unwrap();
+        assert_eq!(sm.len(), 1);
+        assert_eq!(sm[0].name, "eDP-1");
+
+        let xr = "Screen 0: minimum 320 x 200\nDP-2 connected primary 1920x1080+1080+0 (normal)\nDP-1 connected 1080x1920+0+0 left (normal)\nHDMI-1 disconnected\n";
+        let xm = monitors_from_xrandr(xr).unwrap();
+        assert_eq!(xm.len(), 2);
+        assert!(xm[0].primary && xm[0].x == 1080);
+        assert_eq!((xm[1].width, xm[1].height), (1080, 1920));
     }
 
     #[test]

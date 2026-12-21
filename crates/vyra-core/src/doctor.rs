@@ -82,11 +82,32 @@ pub fn run(dir: &Path) -> Vec<Check> {
             "Grafik oturumu bulunamadı: Vyra bir masaüstü oturumunun içinden çalışmalı.",
         ));
         let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let desktop_low = desktop.to_lowercase();
+        let supported_wm = desktop_low.contains("kde")
+            || std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some()
+            || std::env::var_os("SWAYSOCK").is_some()
+            || (session == "x11" && clients::which("wmctrl").is_some());
         v.push(check(
-            "kde",
-            desktop.to_lowercase().contains("kde"),
-            desktop,
-            "Wayland odak ve pencere yönetimi şimdilik KDE/KWin'e bağlı; başka masaüstünde bu özellikler sınırlı.",
+            "desktop",
+            supported_wm,
+            if desktop.is_empty() {
+                session.clone()
+            } else {
+                desktop
+            },
+            "Tam pencere/odak yönetimi KDE Wayland, Hyprland, Sway ve X11 (wmctrl) üzerinde desteklenir.",
+        ));
+        let aec_lib = Path::new("/usr/lib/spa-0.2/aec/libspa-aec-webrtc.so").is_file()
+            || Path::new("/usr/lib64/spa-0.2/aec/libspa-aec-webrtc.so").is_file();
+        v.push(check(
+            "echo_cancel",
+            true,
+            if aec_lib {
+                "PipeWire WebRTC AEC hazır"
+            } else {
+                "kurulu değil (opsiyonel)"
+            },
+            "",
         ));
         let uinput = std::fs::OpenOptions::new()
             .write(true)
@@ -127,6 +148,15 @@ pub fn run(dir: &Path) -> Vec<Check> {
         },
         "Bir yapay zekâ istemcisi kur (ör. Claude Code); Vyra sihirbazında \"Tek tıkla kur\" var.",
     ));
+    let rpc_detail = match crate::control::status() {
+        Ok(r) => format!(
+            "çevrimiçi (pid={}, ai={})",
+            r.pid.map(|p| p.to_string()).unwrap_or_else(|| "?".into()),
+            r.client.as_deref().unwrap_or("yok")
+        ),
+        Err(_) => "çevrimdışı (doğrudan MCP araçları yine çalışır)".into(),
+    };
+    v.push(check("control_rpc", true, rpc_detail, ""));
     v
 }
 

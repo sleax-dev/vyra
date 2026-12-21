@@ -325,6 +325,166 @@ pub(crate) fn mcp_server() -> Result<McpServer, String> {
     Ok(McpServer {
         name: "vyra".into(),
         command: mcp_path()?,
-        args: vec![],
+        args: vec!["--internal".into()],
     })
+}
+
+#[derive(Serialize)]
+pub(crate) struct McpIntegration {
+    id: &'static str,
+    name: &'static str,
+    installed: bool,
+    connected: bool,
+}
+
+fn user_home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+}
+
+fn json_has_vyra(path: &std::path::Path, key: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    v.get(key)
+        .and_then(|o| o.as_object())
+        .is_some_and(|m| m.contains_key("vyra"))
+}
+
+struct McpSpec {
+    id: &'static str,
+    name: &'static str,
+    bin: &'static str,
+    cfg: Option<(&'static str, &'static str)>,
+}
+
+/// Ayarlar > Yapay zekâ: diğer AI istemcilerinin `vyra` MCP köprüsü bağlantı durumu.
+#[tauri::command]
+pub(crate) fn mcp_integrations() -> Vec<McpIntegration> {
+    let home = user_home();
+    const SPECS: &[McpSpec] = &[
+        McpSpec {
+            id: "antigravity",
+            name: "Antigravity",
+            bin: "agy",
+            cfg: Some((".gemini/config/mcp_config.json", "mcpServers")),
+        },
+        McpSpec {
+            id: "claude",
+            name: "Claude Code",
+            bin: "claude",
+            cfg: None,
+        },
+        McpSpec {
+            id: "cursor",
+            name: "Cursor",
+            bin: "cursor",
+            cfg: Some((".cursor/mcp.json", "mcpServers")),
+        },
+        McpSpec {
+            id: "gemini",
+            name: "Gemini CLI",
+            bin: "gemini",
+            cfg: Some((".gemini/settings.json", "mcpServers")),
+        },
+        McpSpec {
+            id: "opencode",
+            name: "opencode",
+            bin: "opencode",
+            cfg: Some((".config/opencode/opencode.json", "mcp")),
+        },
+        McpSpec {
+            id: "qwen",
+            name: "Qwen Code",
+            bin: "qwen",
+            cfg: Some((".qwen/settings.json", "mcpServers")),
+        },
+    ];
+    SPECS
+        .iter()
+        .map(|s| {
+            let installed = clients::which(s.bin).is_some()
+                || s.cfg
+                    .and_then(|(rel, _)| home.as_ref().map(|h| h.join(rel).is_file()))
+                    .unwrap_or(false);
+            let connected = match (s.id, s.cfg, home.as_ref()) {
+                ("claude", _, Some(h)) => json_has_vyra(&h.join(".claude.json"), "mcpServers"),
+                (_, Some((rel, key)), Some(h)) => json_has_vyra(&h.join(rel), key),
+                _ => false,
+            };
+            McpIntegration {
+                id: s.id,
+                name: s.name,
+                installed,
+                connected,
+            }
+        })
+        .collect()
+}
+
+/// Ayarlar'dan tek tıkla `vyra-mcp connect|disconnect <client|all> --yes` çalıştırır.
+#[tauri::command]
+pub(crate) async fn toggle_mcp_integration(
+    client_id: String,
+    connect: bool,
+) -> Result<String, String> {
+    const ALLOWED: &[&str] = &[
+        "antigravity",
+        "claude",
+        "cursor",
+        "gemini",
+        "opencode",
+        "qwen",
+        "all",
+    ];
+    if !ALLOWED.contains(&client_id.as_str()) {
+        return Err("bilinmeyen istemci".into());
+    }
+    let bin = mcp_path()?;
+    let verb = if connect { "connect" } else { "disconnect" };
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = std::process::Command::new(&bin)
+            .args([verb, &client_id, "--yes"])
+            .output()
+            .map_err(|e| format!("vyra-mcp çalıştırılamadı: {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if out.status.success() {
+            Ok(if !stdout.is_empty() {
+                stdout
+            } else {
+                "Güncellendi.".into()
+            })
+        } else {
+            Err(if !stderr.is_empty() { stderr } else { stdout })
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json_has_vyra;
+
+    #[test]
+    fn json_mcp_varlik_denetimi() {
+        let d = std::env::temp_dir().join(format!("vyra-wiz-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&d);
+        let f = d.join("mcp.json");
+        std::fs::write(
+            &f,
+            r#"{"mcpServers":{"desktop":{},"vyra":{"command":"x"}}}"#,
+        )
+        .unwrap();
+        assert!(json_has_vyra(&f, "mcpServers"));
+        assert!(!json_has_vyra(&f, "mcp"));
+        std::fs::write(&f, r#"{"mcpServers":{"desktop":{}}}"#).unwrap();
+        assert!(!json_has_vyra(&f, "mcpServers"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

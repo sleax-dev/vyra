@@ -39,8 +39,14 @@ pub fn capture_region(
 }
 
 /// Belirli bir küresel ekran dikdörtgenini 1:1 doğal çözünürlükte (ince 50 px cetvelle) kırpar.
+/// KDE Wayland'da önce doğrudan `ScreenShot2.CaptureArea` (yalnız istenen bölge, ~30× az piksel) denenir.
 #[cfg(target_os = "linux")]
 pub fn capture_crop(workspace: Region, region: Region) -> BodyResult<Shot> {
+    if region.2 > 0 && region.3 > 0 {
+        if let Ok(img) = kwin_area(region) {
+            return encode_region_with_step(&img, region, None, Some("zoom".into()), MAX, 100, 50);
+        }
+    }
     let img = screen()?;
     encode_region_with_step(
         &img,
@@ -53,9 +59,45 @@ pub fn capture_crop(workspace: Region, region: Region) -> BodyResult<Shot> {
     )
 }
 
-/// Tek ekran yakalamadan birden fazla monitörü ayrı net karelere kırpar (2–3 monitör için sıfır siyah boşluk, ~50 ms).
+/// Tek bir monitörü KDE `ScreenShot2.CaptureScreen` ile doğrudan yakalar (diğer monitörler hiç çekilmez);
+/// başarısız olursa `CaptureWorkspace` + kırpma yoluna düşer.
+#[cfg(target_os = "linux")]
+pub fn capture_screen(workspace: Region, region: Region, monitor: &str) -> BodyResult<Shot> {
+    if let Ok(img) = kwin_screen(monitor) {
+        return encode_region(&img, region, None, Some(monitor.to_string()), MAX);
+    }
+    capture_region(workspace, Some(region), Some(monitor.to_string()))
+}
+
+/// Tek ekran yakalamadan birden fazla monitörü ayrı net karelere kırpar (ölü bölge piksellerini çevirmeden).
 #[cfg(target_os = "linux")]
 pub fn capture_many(workspace: Region, regions: &[(String, Region)]) -> BodyResult<Vec<Shot>> {
+    if let [(_, r)] = regions {
+        return capture_screen(workspace, *r, &regions[0].0).map(|s| vec![s]);
+    }
+    if let Ok(raw) = kwin_raw_buf() {
+        let limit = if regions.len() == 1 { MAX } else { MULTI_MAX };
+        let mut shots = Vec::with_capacity(regions.len());
+        for (name, r) in regions {
+            let sx = raw.w as f64 / workspace.2.max(1) as f64;
+            let sy = raw.h as f64 / workspace.3.max(1) as f64;
+            let cx = (((r.0 - workspace.0) as f64 * sx).round().max(0.0) as u32)
+                .min(raw.w.saturating_sub(1));
+            let cy = (((r.1 - workspace.1) as f64 * sy).round().max(0.0) as u32)
+                .min(raw.h.saturating_sub(1));
+            let cw = ((r.2 as f64 * sx).round().max(1.0) as u32).min(raw.w - cx);
+            let ch = ((r.3 as f64 * sy).round().max(1.0) as u32).min(raw.h - cy);
+            let sub = raw_crop_to_rgb(&raw, cx, cy, cw, ch)?;
+            shots.push(encode_region(
+                &image::DynamicImage::ImageRgb8(sub),
+                *r,
+                None,
+                Some(name.clone()),
+                limit,
+            )?);
+        }
+        return Ok(shots);
+    }
     let img = screen()?;
     let limit = if regions.len() == 1 { MAX } else { MULTI_MAX };
     regions
@@ -80,30 +122,69 @@ fn screen() -> BodyResult<image::DynamicImage> {
     image::open(&file).map_err(|e| e.to_string())
 }
 
-/// KWin `ScreenShot2.CaptureWorkspace`: piksel verisi bizim verdiğimiz soketten ham gelir.
 #[cfg(target_os = "linux")]
-fn kwin_raw() -> BodyResult<image::DynamicImage> {
+struct RawFrame {
+    buf: Vec<u8>,
+    w: u32,
+    h: u32,
+    stride: u32,
+    fmt: u32,
+}
+
+/// Kalıcı oturum D-Bus bağlantısı: her karede yeni el sıkışma yapmaz; koparsa otomatik yeniler.
+#[cfg(target_os = "linux")]
+fn with_kwin_proxy<T>(f: impl Fn(&zbus::blocking::Proxy<'_>) -> BodyResult<T>) -> BodyResult<T> {
+    use std::sync::Mutex;
+    static CONN: Mutex<Option<zbus::blocking::Connection>> = Mutex::new(None);
+    let mut guard = CONN.lock().unwrap_or_else(|e| e.into_inner());
+    for attempt in 0..2 {
+        if guard.is_none() {
+            *guard = Some(zbus::blocking::Connection::session().map_err(|e| e.to_string())?);
+        }
+        let conn = guard.as_ref().unwrap();
+        let proxy = zbus::blocking::Proxy::new(
+            conn,
+            "org.kde.KWin",
+            "/org/kde/KWin/ScreenShot2",
+            "org.kde.KWin.ScreenShot2",
+        )
+        .map_err(|e| e.to_string())?;
+        match f(&proxy) {
+            Ok(v) => return Ok(v),
+            Err(e) if attempt == 0 => {
+                *guard = None;
+                let _ = e;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err("KWin ScreenShot2 bağlantısı kurulamadı".into())
+}
+
+#[cfg(target_os = "linux")]
+fn kwin_call_pipe(
+    invoke: impl Fn(
+        &zbus::blocking::Proxy<'_>,
+        std::collections::HashMap<&str, zbus::zvariant::Value<'_>>,
+        zbus::zvariant::Fd<'_>,
+    ) -> Result<
+        std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        zbus::Error,
+    >,
+) -> BodyResult<RawFrame> {
     use std::collections::HashMap;
     use std::io::Read;
-    use zbus::zvariant::{Fd, OwnedValue, Value};
+    use zbus::zvariant::{Fd, Value};
     let (mut rd, wr) = std::os::unix::net::UnixStream::pair().map_err(|e| e.to_string())?;
     let reader = std::thread::spawn(move || {
-        let mut buf = vec![];
+        let mut buf = Vec::with_capacity(8 * 1024 * 1024);
         rd.read_to_end(&mut buf).map(|_| buf)
     });
-    let conn = zbus::blocking::Connection::session().map_err(|e| e.to_string())?;
-    let proxy = zbus::blocking::Proxy::new(
-        &conn,
-        "org.kde.KWin",
-        "/org/kde/KWin/ScreenShot2",
-        "org.kde.KWin.ScreenShot2",
-    )
-    .map_err(|e| e.to_string())?;
-    let mut opts: HashMap<&str, Value> = HashMap::new();
-    opts.insert("include-cursor", false.into());
-    let meta: HashMap<String, OwnedValue> = proxy
-        .call("CaptureWorkspace", &(opts, Fd::from(&wr)))
-        .map_err(|e| e.to_string())?;
+    let meta = with_kwin_proxy(|proxy| {
+        let mut opts: HashMap<&str, Value> = HashMap::new();
+        opts.insert("include-cursor", false.into());
+        invoke(proxy, opts, Fd::from(&wr)).map_err(|e| e.to_string())
+    })?;
     drop(wr);
     let get = |k: &str| {
         meta.get(k)
@@ -120,7 +201,96 @@ fn kwin_raw() -> BodyResult<image::DynamicImage> {
         .join()
         .map_err(|_| "okuma iş parçacığı düştü")?
         .map_err(|e| e.to_string())?;
-    raw_to_rgb(&buf, w, h, stride, fmt).map(image::DynamicImage::ImageRgb8)
+    Ok(RawFrame {
+        buf,
+        w,
+        h,
+        stride,
+        fmt,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn kwin_raw_buf() -> BodyResult<RawFrame> {
+    kwin_call_pipe(|proxy, opts, fd| proxy.call("CaptureWorkspace", &(opts, fd)))
+}
+
+#[cfg(target_os = "linux")]
+fn kwin_screen(name: &str) -> BodyResult<image::DynamicImage> {
+    let raw = kwin_call_pipe(|proxy, opts, fd| proxy.call("CaptureScreen", &(name, opts, fd)))?;
+    raw_to_rgb(&raw.buf, raw.w, raw.h, raw.stride, raw.fmt).map(image::DynamicImage::ImageRgb8)
+}
+
+#[cfg(target_os = "linux")]
+fn kwin_area(region: Region) -> BodyResult<image::DynamicImage> {
+    let (x, y, w, h) = (region.0, region.1, region.2 as u32, region.3 as u32);
+    let raw = kwin_call_pipe(|proxy, opts, fd| proxy.call("CaptureArea", &(x, y, w, h, opts, fd)))?;
+    raw_to_rgb(&raw.buf, raw.w, raw.h, raw.stride, raw.fmt).map(image::DynamicImage::ImageRgb8)
+}
+
+/// KWin `ScreenShot2.CaptureWorkspace`: piksel verisi bizim verdiğimiz soketten ham gelir.
+#[cfg(target_os = "linux")]
+fn kwin_raw() -> BodyResult<image::DynamicImage> {
+    let raw = kwin_raw_buf()?;
+    raw_to_rgb(&raw.buf, raw.w, raw.h, raw.stride, raw.fmt).map(image::DynamicImage::ImageRgb8)
+}
+
+#[cfg(target_os = "linux")]
+fn raw_crop_to_rgb(
+    raw: &RawFrame,
+    cx: u32,
+    cy: u32,
+    cw: u32,
+    ch: u32,
+) -> BodyResult<image::RgbImage> {
+    let bgr = match raw.fmt {
+        4..=6 => true,
+        16..=18 => false,
+        f => return Err(format!("bilinmeyen görüntü biçimi {f}")),
+    };
+    if cw == 0
+        || ch == 0
+        || cx + cw > raw.w
+        || cy + ch > raw.h
+        || (raw.stride as usize) < raw.w as usize * 4
+        || raw.buf.len() < raw.stride as usize * raw.h as usize
+    {
+        return Err("eksik görüntü verisi".into());
+    }
+    let stride = raw.stride as usize;
+    let x0 = cx as usize * 4;
+    let row_bytes = cw as usize * 4;
+    let mut out = vec![0u8; cw as usize * ch as usize * 3];
+    let out_row = cw as usize * 3;
+    for y in 0..ch as usize {
+        let src =
+            &raw.buf[(cy as usize + y) * stride + x0..(cy as usize + y) * stride + x0 + row_bytes];
+        let dst = &mut out[y * out_row..(y + 1) * out_row];
+        if bgr {
+            for (p, o) in src
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+            {
+                o[0] = p[2];
+                o[1] = p[1];
+                o[2] = p[0];
+            }
+        } else {
+            for (p, o) in src
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+            {
+                o[0] = p[0];
+                o[1] = p[1];
+                o[2] = p[2];
+            }
+        }
+    }
+    image::RgbImage::from_raw(cw, ch, out).ok_or("görüntü boyutu tutmadı".into())
 }
 
 /// QImage biçimleri: 4/5/6 (RGB32, ARGB32, ön çarpımlı) bellekte B,G,R,A; 16-18 (RGBX/RGBA8888) R,G,B,A.
@@ -138,14 +308,35 @@ fn raw_to_rgb(buf: &[u8], w: u32, h: u32, stride: u32, fmt: u32) -> BodyResult<i
     {
         return Err("eksik görüntü verisi".into());
     }
-    let mut out = Vec::with_capacity(w as usize * h as usize * 3);
-    for row in buf.chunks_exact(stride as usize).take(h as usize) {
-        for p in row[..w as usize * 4].as_chunks::<4>().0 {
-            out.extend_from_slice(&if bgr {
-                [p[2], p[1], p[0]]
-            } else {
-                [p[0], p[1], p[2]]
-            });
+    let stride = stride as usize;
+    let row_bytes = w as usize * 4;
+    let out_row = w as usize * 3;
+    let mut out = vec![0u8; w as usize * h as usize * 3];
+    for (y, row) in buf.chunks_exact(stride).take(h as usize).enumerate() {
+        let src = &row[..row_bytes];
+        let dst = &mut out[y * out_row..(y + 1) * out_row];
+        if bgr {
+            for (p, o) in src
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+            {
+                o[0] = p[2];
+                o[1] = p[1];
+                o[2] = p[0];
+            }
+        } else {
+            for (p, o) in src
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(dst.as_chunks_mut::<3>().0.iter_mut())
+            {
+                o[0] = p[0];
+                o[1] = p[1];
+                o[2] = p[2];
+            }
         }
     }
     image::RgbImage::from_raw(w, h, out).ok_or("görüntü boyutu tutmadı".into())

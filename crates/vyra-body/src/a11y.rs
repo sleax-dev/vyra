@@ -237,16 +237,43 @@ fn adjust_rect(
     }
 }
 
-/// Erişilebilirlikte penceresi olan uygulamaların adları (ajan boş sonuç alınca yol göstermek için).
-pub async fn list_apps() -> BodyResult<Vec<String>> {
-    let a11y = AccessibilityConnection::new()
+static A11Y_CONN: std::sync::OnceLock<tokio::sync::Mutex<Option<AccessibilityConnection>>> =
+    std::sync::OnceLock::new();
+
+/// Kalıcı AT-SPI bağlantısı: her `snapshot`/`do_action` çağrısında yeniden D-Bus el sıkışması yapmaz.
+async fn shared_a11y() -> BodyResult<AccessibilityConnection> {
+    let cell = A11Y_CONN.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut g = cell.lock().await;
+    if let Some(c) = g.as_ref() {
+        return Ok(c.clone());
+    }
+    let c = AccessibilityConnection::new()
         .await
         .map_err(|e| format!("erişilebilirlik veri yoluna bağlanılamadı: {e}"))?;
+    *g = Some(c.clone());
+    Ok(c)
+}
+
+async fn reset_shared_a11y() {
+    if let Some(cell) = A11Y_CONN.get() {
+        *cell.lock().await = None;
+    }
+}
+
+/// Erişilebilirlikte penceresi olan uygulamaların adları (ajan boş sonuç alınca yol göstermek için).
+pub async fn list_apps() -> BodyResult<Vec<String>> {
+    let mut a11y = shared_a11y().await?;
+    let root = match a11y.root_accessible_on_registry().await {
+        Ok(r) => r,
+        Err(_) => {
+            reset_shared_a11y().await;
+            a11y = shared_a11y().await?;
+            a11y.root_accessible_on_registry()
+                .await
+                .map_err(|e| e.to_string())?
+        }
+    };
     let conn = a11y.connection();
-    let root = a11y
-        .root_accessible_on_registry()
-        .await
-        .map_err(|e| e.to_string())?;
     let mut out = vec![];
     for a in root.get_children().await.unwrap_or_default() {
         let (Some(bus), path) = (a.name_as_str(), a.path_as_str()) else {
@@ -272,14 +299,18 @@ pub async fn snapshot(
     query: Option<&str>,
     max_nodes: usize,
 ) -> BodyResult<(Vec<Node>, Centers)> {
-    let a11y = AccessibilityConnection::new()
-        .await
-        .map_err(|e| format!("erişilebilirlik veri yoluna bağlanılamadı: {e}"))?;
+    let mut a11y = shared_a11y().await?;
+    let root = match a11y.root_accessible_on_registry().await {
+        Ok(r) => r,
+        Err(_) => {
+            reset_shared_a11y().await;
+            a11y = shared_a11y().await?;
+            a11y.root_accessible_on_registry()
+                .await
+                .map_err(|e| e.to_string())?
+        }
+    };
     let conn = a11y.connection();
-    let root = a11y
-        .root_accessible_on_registry()
-        .await
-        .map_err(|e| e.to_string())?;
     let apps = root.get_children().await.map_err(|e| e.to_string())?;
     let kwins = vyra_core::focus::read_windows();
     let want_raw = app.map(str::trim).filter(|s| !s.is_empty());
@@ -688,9 +719,7 @@ async fn read_text(conn: &zbus::Connection, bus: &str, path: &str) -> Option<Str
 
 /// Öğenin ilk eylemini (genelde "tıkla/bas") çalıştırır; konuma ve imlece bağlı değildir.
 pub async fn do_action(bus: &str, path: &str) -> BodyResult<bool> {
-    let a11y = AccessibilityConnection::new()
-        .await
-        .map_err(|e| e.to_string())?;
+    let a11y = shared_a11y().await?;
     let p = ActionProxy::builder(a11y.connection())
         .destination(bus.to_owned())
         .map_err(|e| e.to_string())?

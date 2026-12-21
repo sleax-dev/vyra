@@ -201,7 +201,12 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
     };
 
     let has_word = |xs: &[&str]| raw_words.iter().any(|w| xs.contains(&w.as_str()));
-    let vol_cue = has(&[
+    let has_word_prefix = |xs: &[&str]| {
+        raw_words
+            .iter()
+            .any(|w| xs.iter().any(|p| w.starts_with(p)))
+    };
+    let vol_cue = has_word_prefix(&[
         "sesi",
         "sesin",
         "volume",
@@ -211,15 +216,37 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
         "громкост",
     ]) || has(&["le son", "du son"]);
 
+    // Sayfa içi / uygulama içi oynatıcı hedefi ("TikTok'taki sesi aç", "Instagram'daki sesi kapat"):
+    // MPRIS bu web içi oynatıcıların kendi susturma düğmesini açamaz; sistem sesini yanlış oynatmak yerine ajana bırak.
+    let in_page_player = has_word_prefix(&[
+        "tiktok",
+        "instagram",
+        "reels",
+        "shorts",
+        "twitter",
+        "kick",
+        "discord",
+    ]) || has(&["tiktok"]);
+    let locative_in_app = raw_words.iter().any(|w| {
+        w.ends_with("taki")
+            || w.ends_with("teki")
+            || w.ends_with("daki")
+            || w.ends_with("deki")
+            || w == "icindeki"
+    });
+    if in_page_player && (locative_in_app || vol_cue) {
+        return None;
+    }
+
     // Kısayol sözcükler: "sesi fulle" / "max volume" → %100, "sesi yarıya indir" / "half volume" → %50.
     // "son" (Türkçe son şarkı) ve "tam" (tamamdır) alt dize olarak asla ses komutu sayılmaz.
     if vol_cue {
         let max_cue = has_word(&["fulle", "full", "maksimum", "maximum", "max", "sonuna"])
             || has(&["tam ses", "en yuksek", "son ses"]);
-        if max_cue && !has(&["kapat", "mute"]) {
+        if max_cue && !has_word_prefix(&["kapat", "mute"]) {
             return Some((Media::VolumeSet(100), target));
         }
-        if has(&[
+        if has_word_prefix(&[
             "yariya", "yarisi", "yarim", "half", "halfte", "moitie", "mitad",
         ]) {
             return Some((Media::VolumeSet(50), target));
@@ -228,7 +255,7 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
 
     // Yüzdeli ses ayarı: "sesi %50 yap", "set volume to 50%", "volume 30%".
     if (vol_cue
-        && has(&[
+        && has_word_prefix(&[
             "yap", "getir", "ayarla", "cek", "set", "to", "yuzde", "percent", "prozent", "pourcent",
         ]))
         || (vol_cue && text.contains('%'))
@@ -238,18 +265,19 @@ pub fn intent(text: &str) -> Option<(Media, Target)> {
         }
     }
 
-    // Çok dilli ses düzeyi: "sesi kıs", "volume down", "turn down volume", "leiser", "lauter", "baisser le son", "subir volumen".
-    if vol_cue || has(&["leiser", "lauter", "stumm", "mute", "unmute"]) {
-        let m = if has(&["unmute", "entstumm"]) {
+    // Çok dilli ses düzeyi: kelime sınırında eşleşir!
+    // Örn. "YouTube'daki sesi aç" boşluksuzda "daKISesi" olup "kis" sanılmaz.
+    if vol_cue || has_word_prefix(&["leiser", "lauter", "stumm", "mute", "unmute"]) {
+        let m = if has_word_prefix(&["unmute", "entstumm"]) {
             Media::Unmute
-        } else if has(&["kapat", "sustur", "mute", "stumm", "silenciar", "couper"]) {
+        } else if has_word_prefix(&["kapat", "sustur", "mute", "stumm", "silenciar", "couper"]) {
             Media::Mute
-        } else if has(&[
+        } else if has_word_prefix(&[
             "kis", "kiz", "azalt", "dusur", "indir", "down", "lower", "quieter", "softer",
             "leiser", "baisser", "bajar", "тише",
         ]) {
             Media::VolumeDown
-        } else if has(&[
+        } else if has_word_prefix(&[
             "yukselt",
             "artir",
             "ac",
@@ -1305,6 +1333,17 @@ mod tests {
             intent("bilgisayarın sesini kıs"),
             Some((Media::VolumeDown, Target::System))
         );
+        // Türkçe "-ki + sesi" birleşimi boşluksuzda "kises" olup asla VolumeDown sayılmamalı!
+        assert_eq!(
+            intent("YouTube'daki sesi aç"),
+            Some((Media::VolumeUp, Target::Video))
+        );
+        assert_eq!(
+            intent("Tik Tok'taki sesi açman lazım."),
+            None,
+            "sayfa içi TikTok sesi ajana gitmeli, asla sesi kısmamalı"
+        );
+        assert_eq!(intent("Instagram'daki sesi aç"), None);
         // medya değil: ajana (veya uygulama açmaya) gider
         for t in [
             "Discord'u aç",
